@@ -806,3 +806,16 @@ Causes and fixes:
 - **Fix**: `mineVillages` gives each village `spare` (kept for the ghost's rings) and `free` (spare less the hands the standing mines take); `minePower` reads `free`. The ghost says *the villagers here all dig at your other mines* when that is why. `treasury()` in `js/ai.js` pulls an empty mine down after one minute when no camp can rise beside it (cannot found a village, or one is rising elsewhere), and keeps the three minutes when a camp can still be founded or is rising within reach.
 - **Result**: the soak's samples fell from 18 to 8 (T28's goal: under 10 a seed); the camel fix (T-154) changed nothing there.
 - **Test**: `test/rules.test.js` (T28): the free hands, the ledger row (T-153), the one-minute and three-minute rules.
+
+## T-156 - Grain texts that knew no seasons (T07, 2026-11-28)
+
+- **What**: with the seasons in, three texts were wrong: the farm's card said *Steady grain*, the HUD grain tooltip said grain *feeds your levies* only, and the ledger's Farms row said *growing grain* even when winter had stopped every farm. The player could not see what winter would eat.
+- **Fix**: the farm's text says the yield follows the season (most at the autumn harvest, none in winter, half in the desert); the grain tooltip says it feeds every soul in winter; the ledger's Farms row gives this season's yield and reads *lying still for winter* (marked idle) in winter, and a new *Winter* row gives what the coming winter will eat against what you hold, red when short. The season strip beside the clock carries the same numbers in its tip.
+- **Test**: `test/rules.test.js` (seasons, T07) checks the farm text and the README Seasons numbers against `SEASON`; `tools/season-smoke.cjs` checks the ledger's Winter and Farms rows in the browser.
+
+## T-157 - A retreat behind an edge keep froze off the board (2026-11-28)
+
+- **What**: today's soak (seed 2, minute 12.5) logged a new type, "stuck footman / recruit while 'move'" x3: a Wessex band ordered back to a keep at the south edge of the 112-tile board stood at y 112.9, off the board, for good.
+- **Cause**: `cmdRetreat` sends the band to slots just south of the keep (`formSlots`), which can lie past the board's edge, and `setPath` took any point as the goal. The last leg walked the men over the edge; there `follow` read the ground cost of a tile outside the terrain grid (`GROUND_COST[undefined]`), the step turned NaN and they never moved again. A move order or formation slot past the edge could do the same.
+- **Fix**: `setPath` clamps its goal to the board (half a tile in from each edge); `follow` treats a tile outside the grid as plain ground (cost 1), so a man already off the board walks back.
+- **Test**: `test/rules.test.js` (T-157): six footmen retreating to a keep five tiles from the south edge keep their goals and themselves on the board and reach the keep; a man placed off the board walks back. Fails without the fix (goal 43,161 on a 160 board).

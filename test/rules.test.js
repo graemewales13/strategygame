@@ -19,6 +19,7 @@ import { warSides, warTally, warWords, warVerdict, pastWars } from '../js/wars.j
 import { DOCTRINE, FACTIONS, WAR_BOOK, CEDE, WAR_MIN, DIFFICULTY, HANDICAP, START_RES } from '../js/config.js';
 import { KEY_ACTIONS, defaultKeys, loadKeys, saveKeys, rebind, actionOf, keyName, KEY_STORE, GRID_KEYS, GRID_SLOTS, GRID_STORE, gridLabel, gridSlotOf, assignGrid, loadGrid, saveGrid, fillKeys } from '../js/keys.js';
 import { groupUnits, groupRow, cleanGroups } from '../js/groups.js';
+import { seasonText } from '../js/seasons.js';
 import { openLetter, letterKind } from '../js/letters.js';
 import { productionRows, idleProduction, researchRow, IDLE_KINDS } from '../js/production.js';
 import { labour, idleSerfs, idleChime, stores, noteStock, netRates, coinBySource, jobOf, JOBS } from '../js/economy.js';
@@ -3246,4 +3247,69 @@ test('the tavern says what it does (T-151): its text names the wanderers and com
   const ui = readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8');
   assert.ok(!ui.includes('Math.round(120 / 60)'), 'no refresh time typed into ui.js');
   assert.ok(ui.includes('Math.round(TAVERN_REFRESH / 60)'));
+});
+test('seasons (T07): the year turns from spring, farms follow the season, winter eats the stockpile, a bare one goes hungry, rivals lay grain by', () => {
+  const S = CONFIG.SEASON, g = new Game({ seed: 8, houses: 3, ai: false, size: MAP_SIZES.small }), p = g.players[PLAYER];
+  assert.equal(g.seasonT, 0); assert.equal(g.seasonKey(), 'spring'); assert.equal(g.seasonYear(), 1);
+  assert.deepEqual([0, 1, 2, 3, 4].map((i) => g.seasonKey(i * S.len + 1)), ['spring', 'summer', 'autumn', 'winter', 'spring']);
+  // the clock turns in the tick, and says so
+  g.seasonT = S.len - 0.5; g.updateSeason(1); assert.equal(g.seasonKey(), 'summer'); assert.ok(g.events.some((m) => /^Summer/.test(m.text)));
+  // farms: autumn the harvest, winter none (the climate's winter value)
+  const seat = g.seatOf(PLAYER), farm = g.addBuilding('farm', PLAYER, Math.round(seat.x + 8), Math.round(seat.y + 6), true);
+  const yieldIn = (t) => { g.seasonT = t; g.updateSeason(0); const f0 = p.food; for (const b of [...g.buildings]) if (b !== farm && b.kind === 'farm') b.hp = 0; g.updateBuildings(1); return p.food - f0; };
+  const spring = yieldIn(1), autumn = yieldIn(2 * S.len + 1), winter = yieldIn(3 * S.len + 1);
+  assert.ok(spring > 0); assert.ok(Math.abs(autumn / spring - S.autumn.farm / S.spring.farm) < 1e-6, 'the harvest');
+  assert.ok(g.climate().farm === 0 ? winter < 1e-9 : winter > 0, 'winter by the climate');
+  // winter: every soul (not camels or engines) eats from the stockpile; a warning in late autumn names the need
+  g.seasonT = 3 * S.len - S.warn - 0.5; p.food = 5000; g.updateSeason(1);
+  assert.ok(g.events.some((m) => /^Winter in \d+ s: it will eat about \d+ grain; your stores will hold/.test(m.text)), 'warned');
+  assert.ok(g.winterNeed(PLAYER) > 0 && g.grainReserve(1) > 0);
+  g.seasonT = 3 * S.len + 1; g.updateSeason(0);
+  const mouths = g.mouthsOf(PLAYER); assert.ok(mouths > 0);
+  assert.equal(g.mouthsOf(PLAYER), g.units.filter((u) => u.team === PLAYER && u.hp > 0 && u.kind !== 'camel' && !CONFIG.SIEGE.has(u.kind)).length);
+  const f0 = p.food; g.updateSeason(1);
+  assert.ok(Math.abs((f0 - p.food) - mouths * S.winter.eat * g.climate().eat) < 1e-6, 'eaten from the stockpile');
+  assert.ok(Math.abs(g.winterRate(PLAYER) - mouths * S.winter.eat * g.climate().eat) < 1e-9);
+  assert.equal(g.villageEat(), S.winter.village); assert.equal(g.seasonWalk, g.climate().walk);
+  // a bare stockpile: hungry, villages grumble, serfs gather slower; spring ends it
+  p.food = 0; g.updateSeason(0.1); assert.equal(p.hungry, true); assert.ok(g.events.some((m) => /go hungry/.test(m.text)));
+  const v = g.villages.find((x) => x.owner === PLAYER); p.hungry = false; v.loyalty = 50; g.updateVillage(v, 10); const fed = v.loyalty; p.hungry = true; v.loyalty = 50; g.updateVillage(v, 10);
+  assert.ok(v.loyalty < fed - S.hungry.loyalty * 10 * 0.9, `a hungry lord's village grumbles (${fed} -> ${v.loyalty})`);
+  assert.equal(seasonText(g, p).cls, 'hungry'); assert.match(seasonText(g, p).label, /^Winter \d:\d\d · hungry$/);
+  const hs = new Game({ seed: 8, houses: 3, ai: false, size: MAP_SIZES.small }); hs.restore(JSON.parse(JSON.stringify(g.serialize())));
+  assert.equal(hs.seasonT, g.seasonT); assert.equal(hs.players[PLAYER].hungry, true); assert.equal(hs.seasonWarned, g.seasonWarned);
+  g.seasonT = 4 * S.len - 0.5; g.updateSeason(1); assert.equal(g.seasonKey(), 'spring'); assert.equal(p.hungry, false); assert.equal(g.seasonYear(), 2);
+  assert.equal(g.villageEat(), 1); assert.equal(g.seasonWalk, 1); assert.equal(g.winterNeed(PLAYER), 0); assert.equal(g.grainReserve(1), 0);
+  // rivals keep the winter's grain back from a feast
+  g.seasonT = 2 * S.len + 5; g.updateSeason(0);
+  const r = 1, rs = g.seatOf(r), rk = g.addBuilding('keep', r, Math.round(rs.x + 7), Math.round(rs.y - 2), true), rp = g.players[r];
+  const rv = g.feastHeld(r, rk)[0]; rv.loyalty = 40; const res = g.grainReserve(r); assert.ok(res > 0);
+  rp.food = g.feastCost(r, rk) + FEAST.aiSpare + res - 1; rp.feastLook = 0; holdFeast(g, r, rp, g.time); assert.equal(rp.feastT ?? null, null, 'keeps grain for winter');
+  rp.food += 2; rp.feastLook = 0; holdFeast(g, r, rp, g.time); assert.equal(rp.feastT, g.time);
+  // the tutorial holds the year until its lessons end; a new match starts in spring
+  const t = new Game({ seed: 4, houses: 3, ai: false, tutorial: true }); t.updateSeason(50); assert.equal(t.seasonT, 0); assert.equal(t.seasonMul('farm'), 1); assert.equal(seasonText(t, t.players[PLAYER]).cls, 'held');
+  t.tutorial.done = true; t.updateSeason(50); assert.equal(t.seasonT, 50);
+  g.reset({ seed: 5, houses: 3, ai: false, size: MAP_SIZES.small }); assert.equal(g.seasonT, 0); assert.equal(g.seasonWarned, -1); assert.equal(g.seasonWalk, 1);
+  // every climate has a winter, the strip and the tip are wired
+  for (const k of Object.keys(CONFIG.BIOMES)) assert.ok(S.climate[k], `a winter for ${k}`);
+  const ui = readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8'), html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.ok(ui.includes('this.renderSeason()') && html.includes('id="season"') && html.includes('./js/seasons.js'));
+  assert.ok(TIP_IDS.includes('winter'));
+  assert.match(seasonText(g, g.players[PLAYER]).tip, /Spring, year 1/);
+  const rd = readFileSync(new URL('../README.md', import.meta.url), 'utf8'), sec = rd.slice(rd.indexOf('## Seasons'), rd.indexOf('## Rules in one page'));
+  for (const w of [`${S.len} s each`, `${Math.round(S.autumn.farm * 100)}% at the autumn harvest`, `eats ${S.winter.eat} grain a second`, `${S.climate.winter.eat} in the Winter lands`, `${S.warn} s before winter`, `${Math.round(S.hungry.work * 100)}%`, `${S.hungry.loyalty} loyalty a second`, `${S.winter.village} times`]) assert.ok(sec.includes(w), `README Seasons says ${w}`);
+  assert.match(CONFIG.BUILDINGS.farm.info, /autumn harvest, none in winter/);
+});
+test('a retreat to a keep on the board\'s edge stays on the board (T-157): a slot past the edge is the edge, and nobody freezes off the map', () => {
+  const g = new Game({ seed: 8, houses: 3, ai: false, size: MAP_SIZES.small }), H = g.H, W = g.W;
+  const keep = g.addBuilding('keep', PLAYER, 40, H - 5, true); g.recomputeWalk();
+  const us = [0, 1, 2, 3, 4, 5].map((i) => g.addUnit('footman', PLAYER, 38 + i, H - 20));
+  g.cmdRetreat(us);
+  for (const u of us) assert.ok(u.pathGoal[1] <= H - 0.5 && u.pathGoal[0] <= W - 0.5, `goal on the board: ${u.pathGoal}`);
+  for (let i = 0; i < 400; i++) g.tick(0.1);
+  for (const u of us) { assert.ok(u.y < H && u.x < W && u.y >= 0, `on the board: ${u.x.toFixed(1)},${u.y.toFixed(1)}`); assert.ok(Number.isFinite(u.x) && Number.isFinite(u.y)); }
+  assert.ok(us.every((u) => Math.hypot(u.x - keep.x, u.y - keep.y) < 9), 'they reached the keep');
+  // the walk never turns NaN off the terrain grid
+  const lost = g.addUnit('footman', PLAYER, 30, 30); lost.y = H + 0.4; lost.path = [[30.5, H - 1.5]]; lost.task = { type: 'move' }; g.follow(lost, 0.1);
+  assert.ok(Number.isFinite(lost.y) && lost.y < H + 0.4, 'walks back onto the board');
 });

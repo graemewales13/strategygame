@@ -5,13 +5,14 @@ import { dueTip, tipMemory, loadSeen, saveSeen, TIP_SHOW } from './tips.js';
 import { openLetter, letterKind } from './letters.js';
 import { newBattle, battleWords, battlesOf, battleRow, BATTLE_SHOW, BATTLE_LIST } from './battle.js';
 import { warSides, warWords, pastWars } from './wars.js';
+import { seasonText } from './seasons.js';
 import { LESSONS, lessonAt, lessonContext, lessonTarget, lessonHint } from './tutorial.js';
 import { writeSave, readSave, saveInfo, ago } from './save.js';
 import { camelSprite, FIMG, SIMG, uiArt, RULER_ART } from './art.js';
 import { shortName } from './names.js';
 import { gfx, setQuality } from './gfx.js';
 import {
-  COALITION, NEED, DOCTRINE, DIFFICULTY, HANDICAP, LEVEL_KEYS, counterWords, CLASS_WORD, ARMY_SEEN, answerTo, TILE, MAP_SIZES, PLAYER, KING, HOUSES, FACTIONS, UNITS, BUILDINGS, BUILD_ORDER_UI, RES, RES_LABEL, NODE_RES, VILLAGE_KINDS, AFTERMATH, WARE_JOY, DEMOLISH, BUILDERS, MIN_HOUSES, MAX_HOUSES, RELATIONS, MATS, MINEABLE, REFIT, SPY_INTEL, CAMEL_CAP, ROUTE_STOPS, WAREHOUSE_CAP, DISTRICT, LINKS, SPY_FEE, TRAIN, STANCES, STANCE, IDLE_ALERT, FORMATIONS, FORMATION, DRAFT, WAGE_FREE, INCOME_SOURCES, TAX, SHELF_CAP, MARKET_RADIUS, ALL_GOODS, GOOD_LABEL, GOOD_COLOR, GOOD_INFO, RES_VALUE, MINE_MAX_WORKERS, MINE_JOBS, RANKS, RANK_BONUS, SCIENCE, ARMS_STEEL, SCI_SILVER, SMELT, GARRISON, DRILL, TRAITS, ABILITIES, LEVY, VILLAGE_GARRISON, POP_HOUSING, SETTLE_FOOD, FARLANDS, DEEDS, CAPTAIN, TEMPERS, TECH, TECH_KEYS, GEAR, GEAR_KEYS, CRAFT_QUEUE, packWords, packOf, SIEGE_STORE, PEACE_COIN, CEDE, WAR_BOOK, BELL, KEEP_ARROWS, unitPlural, plural, FEAST, FEED, WARCRY, routWords, HEIR, WORKS, MERC, WAGE, TAVERN_REFRESH } from './config.js';
+  COALITION, NEED, SEASON, DOCTRINE, DIFFICULTY, HANDICAP, LEVEL_KEYS, counterWords, CLASS_WORD, ARMY_SEEN, answerTo, TILE, MAP_SIZES, PLAYER, KING, HOUSES, FACTIONS, UNITS, BUILDINGS, BUILD_ORDER_UI, RES, RES_LABEL, NODE_RES, VILLAGE_KINDS, AFTERMATH, WARE_JOY, DEMOLISH, BUILDERS, MIN_HOUSES, MAX_HOUSES, RELATIONS, MATS, MINEABLE, REFIT, SPY_INTEL, CAMEL_CAP, ROUTE_STOPS, WAREHOUSE_CAP, DISTRICT, LINKS, SPY_FEE, TRAIN, STANCES, STANCE, IDLE_ALERT, FORMATIONS, FORMATION, DRAFT, WAGE_FREE, INCOME_SOURCES, TAX, SHELF_CAP, MARKET_RADIUS, ALL_GOODS, GOOD_LABEL, GOOD_COLOR, GOOD_INFO, RES_VALUE, MINE_MAX_WORKERS, MINE_JOBS, RANKS, RANK_BONUS, SCIENCE, ARMS_STEEL, SCI_SILVER, SMELT, GARRISON, DRILL, TRAITS, ABILITIES, LEVY, VILLAGE_GARRISON, POP_HOUSING, SETTLE_FOOD, FARLANDS, DEEDS, CAPTAIN, TEMPERS, TECH, TECH_KEYS, GEAR, GEAR_KEYS, CRAFT_QUEUE, packWords, packOf, SIEGE_STORE, PEACE_COIN, CEDE, WAR_BOOK, BELL, KEEP_ARROWS, unitPlural, plural, FEAST, FEED, WARCRY, routWords, HEIR, WORKS, MERC, WAGE, TAVERN_REFRESH } from './config.js';
 import { drawCrest, drawVale } from './render.js';
 import { intel, ranking, DIPLO, pactWhy, allianceNeed, dread, coalitionOf, coalitionAgainst, coalitionWords, coalitionCall, wrongOf } from './diplomacy.js';
 import { groupUnits, groupRow, cleanGroups } from './groups.js';
@@ -60,6 +61,7 @@ export function allianceBar(g, t) {
   const need = allianceNeed(g, t, PLAYER), o = Math.round(g.opinion[t][PLAYER]), D = dread(g, t, PLAYER), sg = (x) => (x >= 0 ? '+' : '') + x;
   return `An alliance needs their goodwill at ${sg(need)} (now ${sg(o)})${D >= 0 ? `, eased by their fear of ${esc(HOUSES[D].short)}` : ''}.${o >= need ? ' They may well agree.' : ''}`;
 }
+
 export class UI {
   constructor({ game, host, renderer, minimap, cfg }) {
     this.game = game; this.host = host; this.r = renderer; this.mini = minimap; this.cfg = cfg;
@@ -590,7 +592,10 @@ export class UI {
       const n = lab.jobs[j].length; if (!n && j !== 'idle') continue;
       html += `<div class="prow${j === 'idle' && n ? ' idle' : ''}" ${n ? `data-act="ledjob" data-job="${j}"` : ''} ${tip(`<b>${JOB_LABEL[j]}</b><br>${n ? `Click to select them; again for the next.` : 'None.'}`)}><span class="pname">${JOB_LABEL[j]}</span><span class="pq">${bar(n, lab.serfs)} <b>${n}</b></span></div>`;
     }
-    if (lab.farms.length) html += `<div class="prow" data-act="ledfarm" ${tip('<b>Farms</b><br>Farms grow grain by themselves; a mill beside them helps. Click for the next farm.')}><span class="pname">${dot('food')} Farms</span><span class="pq">${lab.farms.length} growing grain</span></div>`;
+    if (lab.farms.length) { const fm = g.seasonMul('farm'), sn = g.seasonOn() ? SEASON[g.seasonKey()].label.toLowerCase() : '';   // (the season sets their yield, T07)
+      html += `<div class="prow${fm ? '' : ' idle'}" data-act="ledfarm" ${tip(`<b>Farms</b><br>Farms grow grain by themselves; a mill beside them helps. The season sets the yield: most at the autumn harvest, ${SEASON.climate[g.biome]?.farm ? 'half' : 'none'} in winter.${sn ? ` This ${sn}: ${Math.round(fm * 100)}%.` : ''} Click for the next farm.`)}><span class="pname">${dot('food')} Farms</span><span class="pq">${fm ? `${lab.farms.length} growing grain${fm !== 1 ? ` (${Math.round(fm * 100)}%)` : ''}` : `<b class="pidle">${lab.farms.length} lying still for winter</b>`}</span></div>`; }
+    if (g.winterNeed(PLAYER) > 0) { const need = Math.round(g.winterNeed(PLAYER)), short = p.food < need;   // what winter will eat (T07)
+      html += `<div class="prow${short ? ' idle' : ''}" ${tip(`<b>Winter's grain</b><br>In winter every soul of your house eats ${g.winterRate(PLAYER).toFixed(1)} grain a second from the stockpile (${g.mouthsOf(PLAYER)} people). A bare stockpile slows your serfs and costs your villages loyalty.`)}><span class="pname">${dot('food')} Winter</span><span class="pq">${short ? `<b class="pidle">needs ${need}, you hold ${Math.floor(p.food)}</b>` : `needs ${need}: stores hold`}</span></div>`; }
     if (lab.mines.length) {
       html += `<div class="lsec">Mines <small>(dug by the folk of villages within ${MINE_JOBS.r} tiles)</small></div>`;
       for (const m of lab.mines) {
@@ -1045,6 +1050,14 @@ export class UI {
     for (const el of $('offers').querySelectorAll('.oarm')) { const t = String(g.soldiersOf(+el.dataset.team).length); if (el.textContent !== t) el.textContent = t; }
     for (const el of $('offers').querySelectorAll('.ocd')) { const o = g.offers.find((x) => x.id === +el.dataset.id); const t = o ? `${Math.max(0, Math.ceil((o.expires ?? g.time + 60) - g.time))}s` : ''; if (el.textContent !== t) el.textContent = t; }   // the countdown ticks in place: rebuilding the card would swallow a click
   }
+  // T07: the season and what winter will ask of the stockpile
+  renderSeason() {
+    const g = this.game, el = $('season'), p = g.players[PLAYER];
+    if (!el) return;
+    const txt = seasonText(g, p), sig = txt.label + txt.cls + txt.tip;
+    if (sig === this.sigSeason) return;
+    this.sigSeason = sig; el.textContent = txt.label; el.className = `season ${txt.cls}`; el.dataset.tip = encodeURIComponent(txt.tip); el.removeAttribute('title');
+  }
   renderTop() {
     const g = this.game, p = g.players[PLAYER];
     $('r-food').textContent = Math.floor(p.food); $('r-wood').textContent = Math.floor(p.wood); $('r-gold').textContent = Math.floor(p.gold);
@@ -1074,6 +1087,7 @@ export class UI {
     $('r-pop').textContent = `${used}/${cap}`; $('r-popwrap').classList.toggle('low', used >= cap);
     const m = Math.floor(g.time / 60), s = Math.floor(g.time % 60);
     $('clock').textContent = `${m}:${String(s).padStart(2, '0')}`;
+    this.renderSeason();
     const counts = new Array(g.houses).fill(0); for (const v of g.villages) if (v.owner >= 0) counts[v.owner]++;
     let html = '';
     // the rivals, condensed: each house is its crest, a pip for how you stand with it, and the villages it holds; the rest is in the tip

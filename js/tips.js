@@ -3,7 +3,7 @@
 // full house, a hoard with nothing to spend it on) a short card says what it means and what to do. Each tip shows once, remembered in the browser, and never during the
 // tutorial's lessons (they teach the same things in order). Pure functions of the game state and a small per-match memory, so they test
 // headless; the UI only decides when a card may show and keeps the list of tips already seen. Nothing here touches the simulation.
-import { PLAYER, KING, DEFEND_R, MINE_JOBS, RETREAT, BUILDINGS, MARKET_RADIUS, CLASS_WORD, answerTo, NEED, FEAST, WORKS, MERC } from './config.js';
+import { PLAYER, KING, DEFEND_R, MINE_JOBS, RETREAT, BUILDINGS, MARKET_RADIUS, CLASS_WORD, answerTo, NEED, FEAST, WORKS, MERC, SEASON } from './config.js';
 
 export const TIP_STORE = 'auld-world.tips';
 export const TIP_GAP = 25;        // seconds of game time between two tips, so a bad minute is not a wall of cards
@@ -57,6 +57,9 @@ export const TIPS = [
   { id: 'hoard', title: 'Your stores are overflowing',
     text: `Grain and coin piled up past ${HOARD} buy nothing sitting in the stockpile. A Feast at a keep (${FEAST.food} grain and up) lifts every village near it; the keep's great works (${WORKS.order.map((k) => WORKS[k].label).join(', ')}) turn a hoard into lasting sway, goodwill and walls. Coin hires a mercenary company at a tavern (${MERC.order.map((k) => MERC[k].label).join(', ')}), ready at once. Or train the army that ends a royal line.`,
     when: (g) => { const p = g.players[PLAYER]; return (p.food || 0) > HOARD || (p.gold || 0) > HOARD; } },
+  { id: 'winter', title: 'Winter is coming',
+    text: `The year turns every ${SEASON.len} seconds a season. In winter farms lie still and every soul of your house eats ${SEASON.winter.eat} grain a second from the stockpile (your climate makes it harder or softer); autumn's harvest yields most, so lay grain by. A bare stockpile in winter slows your serfs and costs your villages loyalty until spring. The season and what winter will eat are in the strip beside the clock.`,
+    when: (g) => g.seasonOn() && g.seasonKey() === 'autumn' },
 ];
 export const TIP_IDS = TIPS.map((t) => t.id);
 

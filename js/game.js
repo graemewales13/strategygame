@@ -3,7 +3,7 @@
 // No DOM access in this file, so it runs unchanged under Node for tests.
 
 import {
-  MAP_W, MAP_H, VISION_MUL, PLAYER, MIN_HOUSES, MAX_HOUSES, DEFAULT_HOUSES, HOUSES, setPeoples, seatPeoples, T_DIRT, T_WATER, T_GRASS, T_FORD, T_ROCK, GROUND_COST, FARM_SOIL, POP_FOOD, POP_GROW, POP_HOUSING, SETTLE_FOOD, MILITIA, WANDER,
+  MAP_W, MAP_H, VISION_MUL, PLAYER, MIN_HOUSES, MAX_HOUSES, DEFAULT_HOUSES, HOUSES, setPeoples, seatPeoples, T_DIRT, T_WATER, T_GRASS, T_FORD, T_ROCK, GROUND_COST, FARM_SOIL, POP_FOOD, POP_GROW, POP_HOUSING, SETTLE_FOOD, MILITIA, WANDER, SEASON,
   WAGE, WAGE_FREE, BROKE, SELL, TAX, INCOME_SOURCES,
   RES_VALUE, NODE_RES, GATHER_RATE, CARRY_CAP, START_RES, UNITS, BUILDINGS, DROP_OFF, DROP_BONUS, HAUL, STORES, CONSUMERS, GUARD, RULE,
   INFLUENCE, LOYALTY_RATE, FREE_RATE, TOWN_RANGE, VILLAGE_SIZE, SUBMIT_LOYALTY, SPY_RATE, SPY_CATCH, SPY_INTEL, SPY_WATCH, RETREAT, SPY_COVER, REPAIR, DIFFICULTY, HANDICAP, LEVEL_KEYS, WAR_MIN,
@@ -68,6 +68,7 @@ export class Game {
     this.biomeLabel = map.biomeLabel;
     this.nextId = 1;
     this.time = 0;
+    this.seasonT = 0; this.seasonWalk = 1; this.seasonWarned = -1;   // T07: the year's own clock (held while the tutorial's lessons last)
     this.outcome = null;
     this.units = []; this._ug = null;
     this.buildings = [];
@@ -607,6 +608,7 @@ export class Game {
   }
 
   setPath(u, x, y) {
+    x = Math.min(this.W - 0.5, Math.max(0.5, x)); y = Math.min(this.H - 0.5, Math.max(0.5, y));   // a spot past the board's edge (a formation slot, a retreat behind an edge keep) is its edge (T-157)
     const p = this.findPath(Math.floor(u.x), Math.floor(u.y), Math.floor(x), Math.floor(y));
     u.path = p ? (p.length ? p : [[x, y]]) : [];   // same tile: still walk to the exact point (edge-hugging units never arrive otherwise)
     u.pathGoal = [x, y];
@@ -642,7 +644,7 @@ export class Game {
     if (u.task.pace && (u.task.type === 'move' || u.task.type === 'amove')) step = Math.min(step, u.task.pace);   // marching with a slower group (T02)
     if (u.kind === 'camel' && this._aura?.caravan.length && this.auraNear('caravan', u, PERK.caravanR)) step *= PERK.caravan;
     const tileIdx = Math.floor(u.y) * this.W + Math.floor(u.x);
-    step *= (1 / GROUND_COST[this.terrain[tileIdx]]) * dt;
+    step *= (1 / (GROUND_COST[this.terrain[tileIdx]] || 1)) * dt * this.seasonWalk;   // (winter slows the march, T07)
     while (step > 0 && u.path.length) {
       const [px, py] = u.path[0];
       const dx = px - u.x, dy = py - u.y, d = Math.hypot(dx, dy);
@@ -1046,6 +1048,70 @@ export class Game {
   }
   hasKeepNear(team, v) { return !!this.feastKeepFor(team, v); }
   // once a second: every village is looked at once in NEED.look seconds (by id), requests met, lapsed or made
+  // ------------------------------------------------------------------ seasons (T07)
+  seasonOn() { return !this.tutorial || this.tutorial.done; }
+  seasonKey(t = this.seasonT) { return SEASON.order[Math.floor(t / SEASON.len) % SEASON.order.length]; }
+  seasonLeft() { return SEASON.len - (this.seasonT % SEASON.len); }
+  seasonYear() { return 1 + Math.floor(this.seasonT / (SEASON.len * SEASON.order.length)); }
+  climate() { return SEASON.climate[this.biome] || SEASON.climate.temperate; }
+  // what this season does to `k` (farm, forage, walk): 1 while the year waits (the tutorial); the climate sets winter's farms and walking
+  seasonMul(k) {
+    if (!this.seasonOn()) return 1;
+    const key = this.seasonKey();
+    if (key === 'winter' && this.climate()[k] != null) return this.climate()[k];
+    return SEASON[key][k] ?? 1;
+  }
+  villageEat() { return this.seasonOn() && this.seasonKey() === 'winter' ? SEASON.winter.village : 1; }
+  // people of a house who eat from its stockpile in winter: everyone but camels and engines
+  mouthsOf(team) { let n = 0; for (const u of this.units) if (u.team === team && u.hp > 0 && u.kind !== 'camel' && !SIEGE.has(u.kind)) n++; return n; }
+  winterRate(team) { return this.mouthsOf(team) * SEASON.winter.eat * this.climate().eat; }   // grain a second, in winter
+  // grain the coming (or present) winter will eat at today's head count; 0 when winter is not near (more than one season off)
+  winterNeed(team) {
+    if (!this.seasonOn()) return 0;
+    const key = this.seasonKey(), rate = this.winterRate(team);
+    if (key === 'winter') return rate * this.seasonLeft();
+    if (key === 'autumn') return rate * SEASON.len;
+    return 0;
+  }
+  // rivals keep this much grain back from feasts, works and sends before and through the winter
+  grainReserve(team) {
+    if (!this.seasonOn()) return 0;
+    const key = this.seasonKey(), rate = this.winterRate(team) * SEASON.aiStore;
+    if (key === 'winter') return rate * this.seasonLeft();
+    if (key === 'autumn' || (key === 'summer' && this.seasonLeft() <= SEASON.aiLead)) return rate * SEASON.len;
+    return 0;
+  }
+  updateSeason(dt) {
+    if (!this.seasonOn()) { this.seasonWalk = 1; return; }
+    const was = this.seasonKey();
+    this.seasonT += dt;
+    const key = this.seasonKey();
+    this.seasonWalk = this.seasonMul('walk');
+    if (key !== was) {
+      const s = SEASON[key];
+      this.log(PLAYER, key === 'winter' ? `Winter comes: ${this.climate().note}. Farms lie still and your people eat about ${this.winterRate(PLAYER).toFixed(1)} grain a second from the stockpile.` : `${s.label} (year ${this.seasonYear()}). ${s.info}`, key === 'winter' ? 'warn' : 'info');
+      if (key !== 'winter') for (const p of this.players) p.hungry = false;
+    }
+    if (key === 'autumn' && this.seasonLeft() <= SEASON.warn && this.seasonWarned !== Math.floor(this.seasonT / SEASON.len)) {
+      this.seasonWarned = Math.floor(this.seasonT / SEASON.len);
+      const p = this.players[PLAYER], need = Math.round(this.winterRate(PLAYER) * SEASON.len);
+      if (p?.alive) this.log(PLAYER, `Winter in ${Math.ceil(this.seasonLeft())} s: it will eat about ${need} grain${p.food >= need ? '; your stores will hold' : `, and you hold ${Math.floor(p.food)}. Gather or send for grain`}.`, p.food >= need ? 'info' : 'warn');
+    }
+    if (key !== 'winter') return;
+    const mouths = new Map();
+    for (const u of this.units) if (u.hp > 0 && u.kind !== 'camel' && !SIEGE.has(u.kind)) mouths.set(u.team, (mouths.get(u.team) || 0) + 1);
+    const per = SEASON.winter.eat * this.climate().eat * dt;
+    for (const p of this.players) {
+      if (!p.alive) continue;
+      const eat = (mouths.get(p.team) || 0) * per;
+      const got = Math.min(Math.max(0, p.food), eat);
+      p.food -= got; p.eaten = (p.eaten || 0) + got;
+      const hungry = eat > 0 && p.food < 1;
+      if (hungry && !p.hungry && p.team === PLAYER) this.log(PLAYER, 'The stockpile is bare and your people go hungry: serfs gather slower and your villages grumble until spring or fresh grain.', 'bad');
+      p.hungry = hungry;
+    }
+  }
+
   updateNeeds(dt) {
     if ((this._needT -= dt) > 0) return;
     this._needT = 1; this._needN = ((this._needN | 0) + 1) % NEED.look;
@@ -1083,7 +1149,7 @@ export class Game {
 
   // ---- feeding a village (T53): grain carted from the stockpile into a held village's store --------------------------------------
   // seconds of eating left in a village's store (Infinity when nobody eats)
-  foodLeft(v) { const eat = v.pop * POP_FOOD; return eat > 0 ? (v.stores.food || 0) / eat : Infinity; }
+  foodLeft(v) { const eat = v.pop * POP_FOOD * this.villageEat(); return eat > 0 ? (v.stores.food || 0) / eat : Infinity; }
   villageHungry(v) { return !!v.hunger || this.foodLeft(v) < FEED.warn; }
   hungryVillages(team) { return this.villages.filter((v) => v.owner === team && this.villageHungry(v)).sort((a, b) => this.foodLeft(a) - this.foodLeft(b)); }
   // the nearest finished keep, market or warehouse of the house (or its seat) within FEED.r tiles: where the cart sets out from
@@ -3335,6 +3401,7 @@ export class Game {
     if (this.visT <= 0) { this.updateVisibility(); this.visT = 0.25; }
     this.updateKings(dt); this.updateAuras();
     this.updateDiplomacy(dt);
+    this.updateSeason(dt);
     this.updateBuildings(dt);
     this.updateEconomy(dt);
     this.updateVillages(dt);
@@ -3355,7 +3422,7 @@ export class Game {
       if (b.built < 1) continue;
       const p = this.players[b.team];
       switch (b.kind) {
-        case 'farm': p.food += 0.8 * dt * (FARM_SOIL[this.terrain[Math.floor(b.y) * this.W + Math.floor(b.x)]] || 0.9) * (this.nearBuilding(b, 'mill', 8) ? 1.25 : 1) * (this.hasTech(p.team, 'husbandry') ? 1.15 : 1); break;
+        case 'farm': p.food += 0.8 * dt * (FARM_SOIL[this.terrain[Math.floor(b.y) * this.W + Math.floor(b.x)]] || 0.9) * (this.nearBuilding(b, 'mill', 8) ? 1.25 : 1) * (this.hasTech(p.team, 'husbandry') ? 1.15 : 1) * this.seasonMul('farm'); break;
         case 'foundry': this.smelt(b, p, dt); break;
         case 'mine': this.tickMine(b, dt); break;
         case 'keep': this.tickKeep(b, dt); this.keepFire(b, dt); break;
@@ -3504,7 +3571,8 @@ export class Game {
       }
       { // the folk eat from the village store: fed villages grow, dry ones shrink
         const food = v.stores.food || 0;
-        v.stores.food = Math.max(0, food - v.pop * POP_FOOD * dt);
+        v.stores.food = Math.max(0, food - v.pop * POP_FOOD * this.villageEat() * dt);
+        if (v.owner >= 0 && this.players[v.owner]?.hungry) v.loyalty = Math.max(0, v.loyalty - SEASON.hungry.loyalty * dt);   // a hungry lord's villages grumble (T07)
         v.hunger = food < 2 ? 1 : 0;
         if (v.founded && v.owner >= 0) v.stores.food = Math.min(90, (v.stores.food || 0) + (0.08 + v.pop * 0.0045) * dt);   // their own fields
         if (food > 10 && v.pop < v.popMax) v.pop = Math.min(v.popMax, v.pop + dt / (v.founded ? FOUND.grow : POP_GROW));
@@ -4076,7 +4144,7 @@ export class Game {
       return;
     }
     u.path = [];
-    const take = Math.min(GATHER_RATE[res] * dt * (this.hasTech(u.team, 'husbandry') ? 1.1 : 1), node.amount, CARRY_CAP - (u.carry?.amount || 0));
+    const take = Math.min(GATHER_RATE[res] * dt * (this.hasTech(u.team, 'husbandry') ? 1.1 : 1) * (res === 'food' ? this.seasonMul('forage') : 1) * (this.players[u.team]?.hungry ? SEASON.hungry.work : 1), node.amount, CARRY_CAP - (u.carry?.amount || 0));
     node.amount -= take;
     if (!u.carry) u.carry = { kind: res, amount: 0 };
     u.carry.amount += take;
@@ -4384,7 +4452,7 @@ export class Game {
     const rle = (a) => { const out = []; let v = a[0], n = 0; for (let i = 0; i < a.length; i++) { if (a[i] === v && n < 65535) n++; else { out.push(v, n); v = a[i]; n = 1; } } out.push(v, n); return out; };
     return {
       v: 1, size: this.W, seed: this.seed, peopleOrder: this.peopleOrder, houses: this.houses, fog: this.fogOn, ai: this.aiOn, diff: this.diffKey, saved: Date.now(), tutorial: this.tutorial ? { ...this.tutorial } : null,
-      time: this.time, nextId: this.nextId, rndA: this.rndA, rollA: this.rollA, outcome: this.outcome, forfeits: this.forfeits || 0, losses: this.losses || {}, spyIntel: this.spyIntel || {}, asks: this.asks || [],
+      time: this.time, seasonT: this.seasonT, seasonWarned: this.seasonWarned, nextId: this.nextId, rndA: this.rndA, rollA: this.rollA, outcome: this.outcome, forfeits: this.forfeits || 0, losses: this.losses || {}, spyIntel: this.spyIntel || {}, asks: this.asks || [],
       units: clean(this.units), buildings: clean(this.buildings), villages: clean(this.villages), wanderers: clean(this.wanderers), projectiles: clean(this.projectiles),
       players: clean(this.players), known: this.known, offers: clean(this.offers), opinion: this.opinion, whyOp: this.whyOp, letters: clean(this.letters), cool: this.cool, nextLetter: this.nextLetter, snub: this.snub, rel: this.rel, relSince: this.relSince,
       alertT: this.alertT, winHold: this.winHold, richHold: this.richHold, named: this.named.map((x) => (x ? [...x] : [])),
@@ -4398,7 +4466,7 @@ export class Game {
     if (!d || d.v !== 1) throw new Error('This save is from a different version.');
     this.reset({ seed: d.seed, houses: d.houses, fog: d.fog, ai: d.ai, diff: d.diff, order: d.peopleOrder, size: d.size || 320 });   // (a save brings its own board size: T57)
     this.tutorial = d.tutorial ? { step: d.tutorial.step | 0, done: !!d.tutorial.done, ...(Number.isInteger(d.tutorial.foe) ? { foe: d.tutorial.foe } : {}), ...(d.tutorial.retreated ? { retreated: true } : {}) } : null;
-    this.time = d.time; this.nextId = d.nextId; this.outcome = d.outcome; this.forfeits = d.forfeits || 0; this.losses = d.losses || {}; this.spyIntel = d.spyIntel || {}; this.asks = d.asks || []; this._stance = {};
+    this.time = d.time; this.seasonT = d.seasonT ?? (d.tutorial && !d.tutorial.done ? 0 : d.time); this.seasonWarned = d.seasonWarned ?? -1; this.nextId = d.nextId; this.outcome = d.outcome; this.forfeits = d.forfeits || 0; this.losses = d.losses || {}; this.spyIntel = d.spyIntel || {}; this.asks = d.asks || []; this._stance = {};
     this._ug = null; this.units = d.units; this.buildings = d.buildings; this.villages = d.villages; this.wanderers = d.wanderers; this.projectiles = d.projectiles;
     this.players = d.players; this.known = d.known; this.offers = d.offers; this.snub = d.snub; if (d.opinion) { this.opinion = d.opinion; this.whyOp = d.whyOp || {}; this.letters = d.letters || []; this.cool = d.cool || {}; this.nextLetter = d.nextLetter || 1; } this.rel = d.rel; this.relSince = d.relSince;
     this.alertT = d.alertT; this.winHold = d.winHold; this.richHold = d.richHold; this.named = d.named.map((x) => new Set(x));

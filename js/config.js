@@ -234,7 +234,7 @@ export const answerTo = (cls) => Object.keys(COUNTER).filter((k) => COUNTER[k][c
 export const BUILDINGS = {
   keep:      { label: 'Keep',          size: 4, hp: 1900, sight: 12, pop: 8, cost: { food: 0, wood: 280, gold: 150, stone: 40 }, time: 36, requires: [],          info: 'Stone seat. Strong influence over villages while soldiers garrison it; shoots arrows at raiders while folk shelter inside; trains serfs and scouts, more pop.' },
   cottage:   { label: 'Cottage',       size: 2, hp: 380,  sight: 5,  pop: 5, cost: { food: 0, wood: 60, gold: 0 },   time: 12, requires: ['market'],          info: '+5 population.' },
-  farm:      { label: 'Farm',          size: 3, hp: 330,  sight: 4,  pop: 0, cost: { food: 0, wood: 70, gold: 0 },   time: 14, requires: [],                   info: 'Steady grain. +25% beside a mill.' },   // (from the start: grain feeds the folk and drafts serfs; owner, 2026-10-20)
+  farm:      { label: 'Farm',          size: 3, hp: 330,  sight: 4,  pop: 0, cost: { food: 0, wood: 70, gold: 0 },   time: 14, requires: [],                   info: 'Grain by the season: most at the autumn harvest, none in winter (half in the desert). +25% beside a mill.' },   // (from the start: grain feeds the folk and drafts serfs; owner, 2026-10-20)
   mill:      { label: 'Mill',          size: 2, hp: 480,  sight: 5,  pop: 0, cost: { food: 0, wood: 80, gold: 0 },   time: 16, requires: ['farm'],          info: 'Timber drop-off. Processing: +20% timber delivered.' },
   warehouse: { label: 'Warehouse',     size: 3, hp: 700,  sight: 5,  pop: 0, cost: { food: 0, wood: 100, gold: 20 }, time: 18, requires: ['mine'],          info: 'Drop-off for all goods, +10% delivered.' },
   market:    { label: 'Market',        size: 2, hp: 540,  sight: 6,  pop: 0, cost: { food: 0, wood: 120, gold: 40 }, time: 20, requires: [],          info: 'Trade hub: stocked from nearby mines, foundries, farms, mills and warehouses. Trains camels to trade with other markets (yours or a trade partner\'s). Drop-off. Small coin trickle.' },
@@ -464,6 +464,30 @@ export const FEED = { amount: 60, cap: 200, r: 36, warn: 60, aiSpare: 400, aiLoo
 // the price. The rules' only roll is none: a request follows from the village's state, so the seeded streams are untouched.
 export const NEED = { look: 5, max: 3, gap: 300, gain: 8, loss: 5, aiSpare: 100,
   grain: { secs: 120, below: 90 }, guard: { secs: 90, r: 12 }, feast: { secs: 180, r: 30, worth: 120, lead: 2 } };
+// Seasons (T07; Manor Lords' and Northgard's winters, Against the Storm's storms): the year turns spring, summer, autumn, winter, `len`
+// seconds each, from spring at the start of a match (the tutorial's clock waits until its lessons end). Farms yield `farm` times their grain
+// (autumn is the harvest, winter none), serfs forage berries at `forage`, and in winter every person of a house (not camels, not engines)
+// eats `eat` grain a second from its stockpile, folk in villages eat `village` times as much and walking slows to `walk`. A house whose
+// stockpile runs dry in winter goes hungry: its serfs gather at `hungry.work` and each of its villages loses `hungry.loyalty` loyalty a second.
+// The climate (BIOMES) sharpens or softens winter: `farm` and `walk` replace the winter values, `eat` multiplies the eating. The player is
+// warned `warn` seconds before winter; rivals lay grain by (`aiStore` times the winter's eating) from summer's last `aiLead` seconds.
+// Nothing rolls: the season follows from the clock, so the seeded streams are untouched.
+export const SEASON = {
+  len: 150, warn: 45, aiStore: 1.2, aiLead: 60,
+  order: ['spring', 'summer', 'autumn', 'winter'],
+  spring: { label: 'Spring', farm: 0.9, forage: 1, walk: 1, info: 'Sowing: farms yield a little less.' },
+  summer: { label: 'Summer', farm: 1.1, forage: 1.1, walk: 1, info: 'Long days: farms yield more.' },
+  autumn: { label: 'Autumn', farm: 1.35, forage: 1.2, walk: 1, info: 'Harvest: farms yield most. Lay grain by for winter.' },
+  winter: { label: 'Winter', farm: 0, forage: 0.6, walk: 0.88, eat: 0.06, village: 1.3, info: 'Farms lie still and every soul eats from the stockpile.' },
+  hungry: { work: 0.75, loyalty: 0.03 },
+  climate: {
+    temperate: { farm: 0, walk: 0.88, eat: 1, note: 'a common winter' },
+    steppe: { farm: 0, walk: 0.9, eat: 1.1, note: 'a dry, biting winter' },
+    desert: { farm: 0.5, walk: 1, eat: 0.7, note: 'a mild winter: farms still yield half' },
+    highland: { farm: 0, walk: 0.85, eat: 1.2, note: 'a hard mountain winter' },
+    winter: { farm: 0, walk: 0.8, eat: 1.35, note: 'the long white winter of the north' },
+  },
+};
 export const BELL = { r: 18, kinds: ['serf', 'scholar'], raidR: 14, foes: 2, odds: 1.5, quiet: 15 };
 // who can raise buildings, and how fast compared with a serf (soldiers can build a castle beside a village they mean to sway)
 export const BUILDERS = { serf: 1, recruit: 0.5, footman: 0.6, bowman: 0.6, knight: 0.4, scout: 0.3 };

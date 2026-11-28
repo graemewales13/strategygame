@@ -143,6 +143,8 @@ function think(game, team, p) {
   // 3. idle serfs go to work, spread by share: timber 45%, grain 35%, coin 20% (coin only once barracks stand)
   const share = { wood: 0.45, food: 0.35, gold: game.hasBuilding(team, 'barracks') ? 0.2 : 0 };
   if (pb?.share) for (const r of ['wood', 'food', 'gold']) if (r !== 'gold' || share.gold) share[r] = lerp(share[r], pb.share[r], wb);
+  const store = game.grainReserve(team), short = store > 0 && p.food < store;   // T07: lay grain by from late summer for the winter
+  if (short) share.food += 0.25;
   const working = { wood: 0, food: 0, gold: 0 };
   for (const u of serfs) if (u.task.type === 'gather' || u.task.type === 'return') {
     const node = u.task.nodeId != null ? game.resources[u.task.nodeId] : null;
@@ -156,7 +158,7 @@ function think(game, team, p) {
     for (const r of ['wood', 'food', 'gold']) {
       let deficit = share[r] - working[r] / total;
       if (p[r] < 60 && r !== 'gold') deficit += 0.25; // running dry
-      if (p[r] > 450) deficit -= 0.45; // piles of it already: turn to what is short
+      if (p[r] > 450 && !(r === 'food' && short)) deficit -= 0.45; // piles of it already: turn to what is short (unless winter will eat it)
       if (deficit > worst) { worst = deficit; res = r; }
     }
     const near = game.nearestNode(seat.x, seat.y, res, 28, team) || game.nearestNode(u.x, u.y, res, 1e9, team) || game.nearestNode(u.x, u.y, 'wood', 1e9, team);
@@ -402,7 +404,7 @@ export function raiseWorks(game, team, p, t) {
   for (const k of WORKS.order) {
     if (game.hasWork(team, k)) continue;
     const c = WORKS[k].cost;
-    if (Object.keys(c).every((r) => (p[r] || 0) >= c[r] + (r === 'stone' ? WORKS.aiStone : WORKS.aiSpare))) { game.raiseWork(team, keep.id, k); return; }
+    if (Object.keys(c).every((r) => (p[r] || 0) >= c[r] + (r === 'stone' ? WORKS.aiStone : WORKS.aiSpare) + (r === 'food' ? game.grainReserve(team) : 0))) { game.raiseWork(team, keep.id, k); return; }
   }
 }
 
@@ -436,7 +438,7 @@ export function holdFeast(game, team, p, t) {
     if (b.team !== team || b.kind !== 'keep' || b.built < 1 || b.hp <= 0) continue;
     const held = game.feastHeld(team, b); if (!held.length) continue;
     const want = Math.max(...held.map((v) => (v.hunger ? 100 : 0) + Math.max(0, 85 - v.loyalty)));
-    if (want > need && p.food >= game.feastCost(team, b) + FEAST.aiSpare) { need = want; best = b; }
+    if (want > need && p.food >= game.feastCost(team, b) + FEAST.aiSpare + game.grainReserve(team)) { need = want; best = b; }
   }
   if (best) game.feast(team, best.id);
 }

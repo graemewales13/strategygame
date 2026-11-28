@@ -46,6 +46,8 @@ button { font-family: var(--font); cursor: pointer; }
 #holdbar { font-size: 12px; color: var(--dim); white-space: nowrap; }
 #holdbar b { color: var(--brass-hi); }
 #clockwrap { display: flex; align-items: center; gap: 6px; }
+#season { font-size: 12px; font-weight: 700; color: var(--dim); white-space: nowrap; padding: 2px 6px; border: 1px solid rgba(201,162,90,.35); border-radius: 3px; }
+#season.spring { color: #b9d48a; } #season.summer { color: #e6c86a; } #season.autumn { color: #d9944a; } #season.winter { color: #cfe3f0; } #season.hungry { color: #ff8a7a; border-color: #b0473a; } #season.held { display: none; }
 #clock { font-size: 17px; color: var(--ink); min-width: 52px; text-align: right; font-weight: 700; margin-right: 4px; }
 #topbar button, .small { background: linear-gradient(180deg, #6d4d27, #3b2815); color: var(--ink); border: 1px solid var(--brass); border-radius: 3px; padding: 5px 10px; font-size: 12px; font-weight: 700; box-shadow: inset 0 1px 0 rgba(255,230,160,.25), 0 1px 0 #000; }
 #topbar button:hover, .small:hover, #miniBtns button:hover { background: linear-gradient(180deg, #86602f, #4a3319); color: #fff; }
