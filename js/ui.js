@@ -786,6 +786,8 @@ export class UI {
       case 'hire': { const b = this.selEntity(); if (b) this.host.send({ type: 'hire', buildingId: b.id, index: +d.i }); break; }
       case 'leave': { const b = this.selEntity(); if (b) this.host.send({ type: 'leave', buildingId: b.id }); break; }
       case 'bell': this.ringBell(); break;
+      case 'payoff': { const r = this.host.send({ type: 'payoff', company: d.company }); if (!r && this.game.diploNote) this.toast(this.game.diploNote, 'warn'); this.sigCmd = this.sigSel = ''; break; }   // (T-159)
+      case 'buycompany': { const r = this.host.send({ type: 'buycompany', company: d.company }); if (!r && this.game.diploNote) this.toast(this.game.diploNote, 'warn'); this.sigCouncil = null; this.sigCmd = ''; break; }   // (T79)
       case 'company': { const b = this.selEntity(); if (b) { const r = this.host.send({ type: 'company', buildingId: b.id, company: d.company }); if (!r && this.game.diploNote) this.toast(this.game.diploNote, 'warn'); } break; }   // (T78)
       case 'work': { const b = this.selEntity(); if (b) { const r = this.host.send({ type: 'work', buildingId: b.id, work: d.work }); if (!r && this.game.diploNote) this.toast(this.game.diploNote, 'warn'); } break; }   // (T12)
       case 'feast': { const b = this.selEntity(); if (b) { const r = this.host.send({ type: 'feast', buildingId: b.id }); if (!r && this.game.diploNote) this.toast(this.game.diploNote, 'warn'); this.sigCmd = ''; } break; }
@@ -874,6 +876,7 @@ export class UI {
     }
     html += this.worksLine(t);
     html += this.companyLine(t);
+    html += this.buyRow(t);
     html += this.seenArmyLine(t);
     if (i.secrets) {
       const s = i.secrets, mix = Object.entries(s.mix).map(([k, n]) => `${n} ${UNITS[k].label.toLowerCase()}${n === 1 ? '' : 's'}`).join(', ') || 'no soldiers';
@@ -1153,7 +1156,7 @@ export class UI {
           ${counterWords(u.kind) ? `<div class="stat"><label>Counters</label><span class="counter" data-tip="${encodeURIComponent('<b>Unit counters</b><br>Spears stop horse, horse rides down bowmen and siege crews, arrows shoot down foot. The share is added to every blow against that kind.')}">${counterWords(u.kind)}</span></div>` : ''}
           ${g.ranked(u) ? this.rankRow(u) : ''}
           ${this.characterRows(u)}
-          ${this.mercLine(u)}
+          ${this.mercLine(u)}${u.merc && !mine ? this.buyRow(u.team) : ''}${u.merc && mine ? this.payoffRow(u.merc) : ''}
           ${mine ? `<div class="stat"><label>Task</label><span>${this.taskText(u)}${u.carry && u.carry.amount > 0.5 ? ` · ${Math.floor(u.carry.amount)} ${u.carry.kind}` : ''}</span></div>` : ''}
           ${g.fighter(u) || u.kind === 'king' ? `<div class="stat"><label>Stance</label><span>${STANCE.label[g.stanceOf(u)]}</span></div>` : ''}`;
       } else {
@@ -1497,11 +1500,24 @@ export class UI {
     const men = this.game.mercsOf(t).length;
     return `<div class="dline" data-tip="${encodeURIComponent(`<b>Mercenaries</b><br>${ks.map((k) => `<b>The ${MERC[k].label}</b>: ${esc(MERC[k].info)}.`).join('<br>')}<br>Paid dear by the minute: a house that cannot pay them loses them, and to a foe at war with it if one has no company of its own.`)}">${MERC_GLYPH} Mercenaries: the ${ks.map((k) => MERC[k].label).join(', ')} (${men} men)</div>`;
   }
+  // T79: buy a foe's company over, on its paymaster's Council card and on any of its men's cards (price, why not, the rule)
+  buyRow(t) {
+    const g = this.game; if (t === PLAYER || g.rel[PLAYER]?.[t] !== 'war') return '';
+    const ks = g.companiesOf(t); if (!ks.length) return '';
+    return `<div class="drow">${ks.map((k) => { const c = MERC[k], why = g.buyWhy(PLAYER, k), price = g.buyPrice(k);
+      return `<button class="dbtn sm" data-act="buycompany" data-company="${k}" ${why ? 'disabled' : ''} data-tip="${encodeURIComponent(`<b>Buy the ${c.label} over</b><br>${price} coin (${MERC.buy}x their hire) and they turn on ${esc(HOUSES[t].short)} where they stand, paid by you from then on (${MERC.wage}x a soldier's pay). Only a company your eyes have found within ${Math.round(MERC.seen / 60)} minutes; its captains refuse while their paymaster holds ${Math.round(MERC.loyal / 60)} minutes of their wage and they stand within ${MERC.near} tiles of his lands, so catch them on the march or empty his purse first. One company at a time.${why ? `<br><span class="need">${esc(why)}</span>` : ''}`)}">${uiImg('orders', 'merc', MERC_GLYPH, 'tico')} Buy the ${esc(c.label)} (${price}c)</button>`; }).join('')}</div>`;
+  }
+  // T-159: pay off your own company (on any of its men's cards)
+  payoffRow(k) {
+    const g = this.game, c = MERC[k]; if (!c) return '';
+    const why = g.payoffWhy(PLAYER, k), due = g.payoffDue(PLAYER, k);
+    return `<div class="drow"><button class="dbtn sm" data-act="payoff" data-company="${k}" ${why ? 'disabled' : ''} data-tip="${encodeURIComponent(`<b>Pay off the ${c.label}</b><br>${due} coin (a last ${Math.round(MERC.payoff / 60) === 1 ? 'minute' : Math.round(MERC.payoff / 60) + ' minutes'} of their wage) and they march off down the road, their wage off your purse. Better than going broke: unpaid, they would sell their swords to a house at war with you.${why ? `<br><span class="need">${esc(why)}</span>` : ''}`)}">${uiImg('orders', 'merc', MERC_GLYPH, 'tico')} Pay off the ${esc(c.label)} (${due}c)</button></div>`;
+  }
   // T78: a hired man's contract on his card
   mercLine(u) {
     if (!u.merc || !MERC[u.merc]) return '';
     const c = MERC[u.merc], mine = u.team === PLAYER, wage = WAGE[u.kind] * MERC.wage * 60;
-    return `<div class="stat" data-tip="${encodeURIComponent(`<b>The ${c.label}</b><br>${esc(c.info[0].toUpperCase() + c.info.slice(1))}. Hired at a tavern; camps in its own tents (no cottage room).${mine ? ` Each man draws ${MERC.wage}x a soldier's pay. If your purse runs dry they leave at once, and to a house at war with you if they can.` : ''}`)}"><label>${MERC_GLYPH} Company</label><span>The ${esc(c.label)}${mine ? ` · ${wage.toFixed(1)} coin a minute` : ''}</span></div>`;
+    return `<div class="stat" data-tip="${encodeURIComponent(`<b>The ${c.label}</b><br>${esc(c.info[0].toUpperCase() + c.info.slice(1))}. Hired at a tavern; camps in its own tents (no cottage room).${mine ? ` Each man draws ${MERC.wage}x a soldier's pay. If your purse runs dry they leave at once, and to a house at war with you if they can. A foe at war may buy them over when they stray more than ${MERC.near} tiles from your lands or your purse holds under ${Math.round(MERC.loyal / 60)} minutes of their wage.` : ''}`)}"><label>${MERC_GLYPH} Company</label><span>The ${esc(c.label)}${mine ? ` · ${wage.toFixed(1)} coin a minute` : ''}</span></div>`;
   }
   // T78: the companies for hire at a finished tavern of yours (painted purse mark: ARTREQUIREMENTS priority 42; glyph until then)
   companyPanel(b) {
@@ -1512,7 +1528,7 @@ export class UI {
       const c = MERC[k], held = g.companyHeldBy(k), why = held === PLAYER ? null : g.mercWhy(PLAYER, b, k);
       const n = Object.values(c.mix).reduce((a, x) => a + x, 0), wage = Object.entries(c.mix).reduce((a, [kind, x]) => a + WAGE[kind] * MERC.wage * x, 0) * 60;
       const mix = Object.entries(c.mix).map(([kind, x]) => `${x} ${(x === 1 ? UNITS[kind].label : unitPlural(kind)).toLowerCase()}`).join(', ');
-      const sub = held === PLAYER ? 'serving you' : held >= 0 ? 'hired elsewhere' : `${c.cost}c · ${n} men`;
+      const sub = held === PLAYER ? 'serving you' : held >= 0 ? (g.known[PLAYER]?.[held] ? `with ${HOUSES[held].short}` : 'hired elsewhere') : `${c.cost}c · ${n} men`;
       html += this.btn('company', { off: !!why || held === PLAYER, cls: held === PLAYER ? 'on' : '', img: uiArt('orders', 'merc'), glyph: MERC_GLYPH, name: c.label, sub, data: { company: k },
         tip: `<b>The ${c.label}</b><br><span class="info">${esc(c.info[0].toUpperCase() + c.info.slice(1))}: ${mix}, Trained, ready at once beside the tavern. They camp in their own tents (no cottage room) and draw about ${Math.round(wage)} coin a minute (${MERC.wage}x a soldier's pay). Unpaid, they leave at once, to a house at war with you if they can. One company at a time; ${Math.round(MERC.cool / 60)} minutes before the next.</span><br><span class="cost">${c.cost} coin</span>${why ? `<br><span class="need">${esc(why)}</span>` : ''}` });
     }

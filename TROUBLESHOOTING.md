@@ -819,3 +819,24 @@ Causes and fixes:
 - **Cause**: `cmdRetreat` sends the band to slots just south of the keep (`formSlots`), which can lie past the board's edge, and `setPath` took any point as the goal. The last leg walked the men over the edge; there `follow` read the ground cost of a tile outside the terrain grid (`GROUND_COST[undefined]`), the step turned NaN and they never moved again. A move order or formation slot past the edge could do the same.
 - **Fix**: `setPath` clamps its goal to the board (half a tile in from each edge); `follow` treats a tile outside the grid as plain ground (cost 1), so a man already off the board walks back.
 - **Test**: `test/rules.test.js` (T-157): six footmen retreating to a keep five tiles from the south edge keep their goals and themselves on the board and reach the keep; a man placed off the board walks back. Fails without the fix (goal 43,161 on a 160 board).
+
+## T-158 - The README counted twelve tips; the game has fifteen (2026-11-29)
+
+- **What**: the README's Layout line said `tips.js` holds *twelve tips* and its *Tips on first sight* list stopped at *a full house*: the tips added with villages that ask (T56), the hoard (T12) and winter (T07) were never named.
+- **Fix**: the Layout line says fifteen; the list names a village asking for something, stores overflowing and winter coming.
+- **Test**: `test/rules.test.js` (T-158) reads the README: the Layout line's number word must equal `TIPS.length`, and the list must name the need, hoard and winter tips, so the next tip added fails the test until the README follows.
+
+## T-159 - A hired company could not be sent away (2026-11-29)
+
+- **What**: a dead end in the mercenary rules (T78): once hired, a company drew 2.5x a soldier's wage every second for as long as the house lived, and the only way to be rid of it was to go broke, which also handed the men to the nearest foe at war. A player who hired one for a war that ended had no order to stop paying. Rivals had the same trap.
+- **Fix**: `payoffCompany(team, k)` (intent `payoff`): a last `MERC.payoff` (60) seconds of the company's wage and its men march off the board, free for hire again; refused with the shortfall when the purse cannot pay it. The man's card has *Pay off the X (Nc)*; rivals at peace with every house pay theirs off once the purse falls under `MERC.aiSpare` (they hire at peace only past `MERC.aiHoard`, so no hire-and-dismiss loop). The chaos soak sends pay-off orders.
+- **Test**: `test/rules.test.js` (T-159): due equals the wage x 60 s, refused one coin short, paid: men gone, the company free; a rival keeps it at war and pays it off at peace. `tools/merc-smoke.cjs` clicks the button on a hired man's card.
+
+## T-160 - Buy a foe's company over (T79, 2026-11-29)
+
+- **What**: the mercenary companies (T78) changed sides only when a paymaster went broke, so at war a foe's company was simply a stronger foe army; Bannerlord and CK3 let coin buy loyalty.
+- **Rules** (`js/game.js`, intent `buycompany`; numbers in `MERC` in `js/config.js`): `buyWhy` refuses a company that serves nobody or you, a paymaster you are not at war with, a company your house has not had a man of in sight within `MERC.seen` (120) s (`noteCompanies`, once a second with the fog: `mercSeen`, saved and reset), one company already yours, the hire wait, a broke house, a short purse (price `buyPrice`: `MERC.buy` 1.4x the hire, rounded to 10), and the company's loyalty: its captains refuse while the paymaster's purse holds `MERC.loyal` (240) s of its wage **and** a man of it stands within `MERC.near` (16) tiles of a building or village of his. Bought, the men turn where they stand (`turnCompany`, shared with the broke-paymaster rule), the buyer waits `MERC.cool` before another hire, and both houses are told (news to the player if he knows either).
+- **AI** (`hireMercs` in `js/ai.js`): at war, before hiring at its tavern, a rival buys a foe's company it may buy and can pay for with `MERC.aiSpare` over (needs no tavern). Three 25-minute six-house matches (seeds 2, 3, 5) saw 1-2 companies hired and none bought: the conditions (a war, a company seen afield or a thin purse) are rare among rivals, so mostly the player meets it.
+- **UI** (`js/ui.js`): *Buy the X (Nc)* under a foe's *Mercenaries* line on the Council card at war, and on the card of any man of the company, greyed with the reason; the tavern's taken company names its house; the hired man's tooltip warns how a foe could buy him. The purse mark (ARTREQUIREMENTS priority 42) heads the buttons, 💰 until painted.
+- **Test**: `test/rules.test.js` (T79): price, every refusal, the seen note, loyalty near and far, the turn, saved and reset, a rival buying the player's company. `tools/merc-smoke.cjs` buys a rival's company from its man's card at 1366x768. The chaos soak sends buy orders.
+

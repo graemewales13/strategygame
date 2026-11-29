@@ -46,6 +46,8 @@ for (const seed of seeds) {
       () => ({ type: 'hire', buildingId: (bl.length ? pick(bl) : anyB()).id, index: Math.floor(Math.random() * 7) - 1 }),
       () => ({ type: 'drill', buildingId: (bl.length ? pick(bl) : anyB()).id, unitId: pick(mine.length ? mine : g.units).id, kind: pick(['footman', 'bowman', 'knight', 'serf']) }),
       () => ({ type: 'company', buildingId: (bl.length ? pick(bl) : anyB()).id, company: pick([...MERC.order, 'nonsense']) }),   // (mercenaries, T78)
+      () => ({ type: 'payoff', company: pick([...MERC.order, 'nonsense']) }),   // (pay off your company, T-159)
+      () => ({ type: 'buycompany', company: pick([...MERC.order, 'nonsense']) }),   // (buy a foe's company over, T79)
       () => ({ type: 'levy', buildingId: (bl.length ? pick(bl) : anyB()).id, villageId: anyV().id }),
       () => ({ type: 'leave', buildingId: (bl.length ? pick(bl) : anyB()).id }),
       () => ({ type: 'enter', ids: ids(), targetId: Math.random() < 0.5 ? anyB().id : anyV().id }),

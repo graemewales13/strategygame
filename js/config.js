@@ -453,6 +453,14 @@ export const MERC = {
   bows: { label: 'Marcher Bows', mix: { bowman: 5, footman: 1 }, cost: 500, info: 'hill archers who shoot for whoever feeds them' },
   black: { label: 'Black Band', mix: { footman: 6, bowman: 2 }, cost: 600, info: 'a hard line of spears, black-cloaked' },
   wage: 2.5, max: 1, cool: 180, aiSpare: 600, aiHoard: 2400, aiLook: 30,
+  // Buying a foe's company over (T79; Bannerlord's and CK3's bought loyalty): at war, a house that has seen one of a foe's company's men
+  // within `seen` seconds may buy it whole for `buy` times its hire price (rounded to 10). Its captains refuse while their paymaster pays
+  // well and is near: his purse holds `loyal` seconds of the company's wage and one of its men stands within `near` tiles of a building or
+  // village of his. Bought over, the company changes sides as when unpaid (the buyer's next hire waits `cool`); the paymaster is told.
+  buy: 1.4, seen: 120, loyal: 240, near: 16,
+  // Paying off your own company (T-159): `payoff` seconds of its wage and it marches off; rivals pay theirs off at peace with every house
+  // once their purse falls under `aiSpare`.
+  payoff: 60,
 };
 export const FEED = { amount: 60, cap: 200, r: 36, warn: 60, aiSpare: 400, aiLook: 25 };
 // Villages that ask (T56, Against the Storm's resolve, CK3's vassal requests): now and then a held village asks its lord for what it lacks,

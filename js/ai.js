@@ -413,9 +413,16 @@ export function raiseWorks(game, team, p, t) {
 export function hireMercs(game, team, p, t) {
   if (t < (p.mercLook || 0)) return;
   p.mercLook = t + MERC.aiLook;
-  if (p.broke || (p.mercT || 0) > game.time || game.companiesOf(team).length >= MERC.max) return;
   const atWar = game.players.some((q) => q.alive && q.team !== team && game.rel[team][q.team] === 'war');
+  // T-159: at peace with every house and the purse thin, a company is paid off before it bankrupts the house
+  if (!atWar && !p.broke && (p.gold || 0) < MERC.aiSpare) for (const k of game.companiesOf(team)) if (!game.payoffWhy(team, k)) game.payoffCompany(team, k);
+  if (p.broke || (p.mercT || 0) > game.time || game.companiesOf(team).length >= MERC.max) return;
   if (!atWar && (p.gold || 0) < MERC.aiHoard) return;
+  // T79: at war, a foe's company seen far from its paymaster (or his purse thin) is bought over first: it strengthens us and weakens him
+  if (atWar) for (const k of MERC.order) {
+    if (game.companyHeldBy(k) < 0 || (p.gold || 0) < game.buyPrice(k) + MERC.aiSpare) continue;
+    if (!game.buyWhy(team, k)) { game.buyCompany(team, k); return; }
+  }
   const tav = game.kindB(team, 'tavern').find((b) => b.team === team && b.built >= 1 && b.hp > 0); if (!tav) return;
   const mix = (DOCTRINE[HOUSES[team]?.faction] || DOCTRINE.british).mix;
   let best = null, bs = -1;

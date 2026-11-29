@@ -49,6 +49,7 @@ export class Game {
     this.titleView = false;   // (the title screen's fog-free view is switched on again by the client each frame)
     this.tutorial = tutorial ? { step: 0, done: false } : null;   // T04: the lessons' place, saved; null in every other match
     this.asks = [];   // the player's envoys on the road to rival houses: { from, to, state, coin, at } (coin: offered with a peace)
+    this.mercSeen = {}; this._mercSeenT = 0;   // T79: when each house last saw a man of another's company
     this.losses = {}; this.spyIntel = {}; this._stance = {};   // nothing of the last match's wars or spies carries over
     this.diffKey = DIFFICULTY[diff] ? diff : 'mid'; this.diff = DIFFICULTY[this.diffKey];
     this.houses = Math.max(MIN_HOUSES, Math.min(MAX_HOUSES, houses));
@@ -701,6 +702,8 @@ export class Game {
       case 'heir': return this.nameHeir(team, +it.index);
       case 'hire': return this.hire(team, it.buildingId, it.index);
       case 'company': return this.hireCompany(team, it.buildingId, it.company);
+      case 'buycompany': return this.buyCompany(team, it.company);
+      case 'payoff': return this.payoffCompany(team, it.company);
       case 'research': return this.startResearch(team, it.tech);
       case 'craft': return this.craft(team, it.buildingId, it.item);
       case 'uncraft': return this.uncraft(team, it.buildingId, it.index);
@@ -1449,7 +1452,7 @@ export class Game {
     if (!p || !b || b.type !== 'building' || b.kind !== 'tavern' || b.team !== team || b.hp <= 0 || b.built < 1) return 'A company is hired at a finished tavern of yours.';
     const held = this.companyHeldBy(k);
     if (held === team) return `The ${c.label} already serve you.`;
-    if (held >= 0) return `The ${c.label} are in the pay of ${this.known[team]?.[held] ? HOUSES[held].short : 'another house'}.`;
+    if (held >= 0) return `The ${c.label} are in the pay of ${this.known[team]?.[held] ? HOUSES[held].short : 'another house'}.${this.rel[team]?.[held] === 'war' ? ' At war, they can be bought over: see their card or the Council.' : ''}`;
     const mine = this.companiesOf(team); if (mine.length >= MERC.max) return `The ${MERC[mine[0]].label} already serve you: ${MERC.max === 1 ? 'one company' : MERC.max + ' companies'} at a time.`;
     const wait = (p.mercT || 0) - this.time; if (wait > 0) return `No other captain will treat with you yet: ${Math.ceil(wait)} s.`;
     if (p.broke) return 'No company signs on with a house that cannot pay its soldiers.';
@@ -1474,8 +1477,96 @@ export class Game {
     else if (this.known[PLAYER]?.[team]) this.log(-1, `${p.name} has hired the ${c.label}.`, 'info');
     return true;
   }
+  // a house pays off its own company (T-159): the men take a last week's wage (MERC.payoff seconds of it) and march off down the road
+  payoffWhy(team, k) {
+    const c = MERC[k]; if (!c || !MERC.order.includes(k)) return 'No such company.';
+    if (this.companyHeldBy(k) !== team) return `The ${c.label} do not serve you.`;
+    const due = this.payoffDue(team, k);
+    if ((this.players[team].gold || 0) < due) return this.shortfall(team, { gold: due }, ` to pay off the ${c.label}`);
+    return null;
+  }
+  payoffDue(team, k) { return Math.ceil(this.mercsOf(team, k).reduce((a, u) => a + (WAGE[u.kind] || 0) * MERC.wage, 0) * MERC.payoff); }
+  payoffCompany(team, k) {
+    const why = this.payoffWhy(team, k);
+    if (why) { if (team === PLAYER) this.diploNote = why; return false; }
+    const p = this.players[team], due = this.payoffDue(team, k);
+    p.gold -= due; p.spent += due;
+    const n = this.turnCompany(k, team, -1);
+    if (team === PLAYER) this.log(PLAYER, `The ${MERC[k].label} take their last ${due} coin and march off down the road: ${n} men, their wage off your purse.`, 'info');
+    else if (this.known[PLAYER]?.[team]) this.log(-1, `${p.name} has paid off the ${MERC[k].label}.`, 'info');
+    return true;
+  }
+  // ---- buying a foe's company over (T79) ----
+  buyPrice(k) { return Math.round((MERC[k]?.cost || 0) * MERC.buy / 10) * 10; }
+  // has `team` had one of company k's men in sight within MERC.seen seconds? (fog-honest: noted by updateMercs)
+  companySeen(team, k) { const at = this.mercSeen?.[team]?.[k]; return at != null && this.time - at <= MERC.seen; }
+  // does company k stand by its paymaster? (a man within MERC.near tiles of a building or village of his)
+  companyNear(k) {
+    const men = this.mercsOf(this.companyHeldBy(k), k); if (!men.length) return false;
+    const t = men[0].team, R = MERC.near;
+    for (const u of men) {
+      for (const b of this.buildings) if (b.team === t && b.hp > 0 && Math.abs(b.x - u.x) <= R && Math.abs(b.y - u.y) <= R && Math.hypot(b.x - u.x, b.y - u.y) <= R) return true;
+      for (const v of this.villages) if (v.owner === t && Math.hypot(v.x - u.x, v.y - u.y) <= R) return true;
+    }
+    return false;
+  }
+  // why company k will not come over to `team`, or null: its paymaster must be at war with `team`, the company seen, the price in hand,
+  // and the paymaster neither near it nor paying well
+  buyWhy(team, k) {
+    const p = this.players[team], c = MERC[k];
+    if (!c || !MERC.order.includes(k)) return 'No such company.';
+    if (!p?.alive) return 'Your house has fallen.';
+    const held = this.companyHeldBy(k);
+    if (held === team) return `The ${c.label} already serve you.`;
+    if (held < 0) return `The ${c.label} serve nobody: hire them at a tavern of yours.`;
+    const who = this.known[team]?.[held] ? HOUSES[held].short : 'their paymaster';
+    if (this.rel[team]?.[held] !== 'war') return `The ${c.label} serve ${who}, and you are not at war with ${who}.`;
+    if (!this.companySeen(team, k)) return `Your eyes have not found the ${c.label} lately: a man of theirs must have been in sight within ${Math.round(MERC.seen / 60)} minutes.`;
+    const mine = this.companiesOf(team); if (mine.length >= MERC.max) return `The ${MERC[mine[0]].label} already serve you: ${MERC.max === 1 ? 'one company' : MERC.max + ' companies'} at a time.`;
+    const wait = (p.mercT || 0) - this.time; if (wait > 0) return `No other captain will treat with you yet: ${Math.ceil(wait)} s.`;
+    if (p.broke) return 'No company signs on with a house that cannot pay its soldiers.';
+    const price = this.buyPrice(k); if ((p.gold || 0) < price) return this.shortfall(team, { gold: price }, ` to buy the ${c.label}`);
+    const q = this.players[held];
+    if ((q.gold || 0) >= this.mercWage(held) * MERC.loyal && this.companyNear(k)) return `The ${c.label} stand by ${who}: paid well and near their paymaster's lands. Catch them far afield, or empty ${who}'s purse.`;
+    return null;
+  }
+  buyCompany(team, k) {
+    const why = this.buyWhy(team, k);
+    if (why) { if (team === PLAYER) this.diploNote = why; return false; }
+    const p = this.players[team], c = MERC[k], from = this.companyHeldBy(k), q = this.players[from], price = this.buyPrice(k);
+    p.gold -= price; p.spent += price; p.mercsBought = (p.mercsBought || 0) + 1;
+    const n = this.turnCompany(k, from, team);
+    if (team === PLAYER) { this.log(PLAYER, `The ${c.label} take your ${price} coin and turn on ${q.name}: ${n} men, ${Math.round(this.mercWage(team) * 60)} coin a minute while they serve.`, 'good'); this.sfx('coin', this.mercsOf(team, k)[0]?.x, this.mercsOf(team, k)[0]?.y); }
+    else if (from === PLAYER) this.log(PLAYER, `${p.name} has bought the ${c.label} from under you: ${n} men now fight for them.`, 'bad');
+    else if (this.known[PLAYER]?.[team] || this.known[PLAYER]?.[from]) this.log(-1, `${p.name} has bought the ${c.label} away from ${q.name}.`, 'info');
+    return true;
+  }
+  // company k's men change sides from `from` to `to` (or leave the board when to < 0); returns how many went
+  turnCompany(k, from, to) {
+    const men = this.mercsOf(from, k);
+    for (const u of men) {
+      if (u.inside != null) this.eject(u, this.byId.get(u.inside));
+      if (to < 0) { u.hp = 0; continue; }
+      u.team = to; u.task = { type: 'idle' }; u.path = []; u.route = null; u.queue = null; u.captain = false; u.parked = false; u.from = null;
+    }
+    if (to >= 0) { this._ug = null; this.players[to].mercT = this.time + MERC.cool; }
+    return men.length;
+  }
+  // what each house has seen of the others' companies lately (T79), looked at with the fog
+  noteCompanies() {
+    if ((this._mercSeenT || 0) > this.time) return;
+    this._mercSeenT = this.time + 1;
+    const men = this.units.filter((u) => u.merc && u.hp > 0 && u.inside == null);   // (a man inside a building is not seen)
+    if (!men.length) return;
+    this.mercSeen ||= {};
+    for (const p of this.players) {
+      if (!p.alive) continue;
+      for (const u of men) if (u.team !== p.team && this.canSee(p.team, u.x, u.y)) (this.mercSeen[p.team] ||= {})[u.merc] = this.time;
+    }
+  }
   // a broke paymaster loses his company at once: to the nearest house at war with him that has none, else off down the road
   updateMercs() {
+    this.noteCompanies();
     for (const p of this.players) {
       if (p.alive && !p.broke) continue;
       for (const k of this.companiesOf(p.team)) {
@@ -1483,12 +1574,7 @@ export class Game {
         const foes = this.players.filter((q) => q.alive && q.team !== p.team && this.rel[p.team]?.[q.team] === 'war' && !this.companiesOf(q.team).length).map((q) => ({ q, s: this.seatOf(q.team) })).filter((o) => o.s);
         foes.sort((a, b) => Math.hypot(a.s.x - at.x, a.s.y - at.y) - Math.hypot(b.s.x - at.x, b.s.y - at.y) || a.q.team - b.q.team);
         const to = p.alive ? foes[0]?.q : null;
-        for (const u of men) {
-          if (u.inside != null) this.eject(u, this.byId.get(u.inside));
-          if (!to) { u.hp = 0; continue; }
-          u.team = to.team; u.task = { type: 'idle' }; u.path = []; u.route = null; u.queue = null; u.captain = false; u.parked = false; u.from = null;
-        }
-        if (to) { this._ug = null; this.players[to.team].mercT = this.time + MERC.cool; }
+        this.turnCompany(k, p.team, to ? to.team : -1);
         const said = to ? `The ${c.label}, unpaid, sell their swords to ${to.name}.` : `The ${c.label}, unpaid, march off down the road.`;
         if (p.team === PLAYER) this.log(PLAYER, said, 'bad');
         else if (to?.team === PLAYER) this.log(PLAYER, `The ${c.label}, unpaid by ${p.name}, come over to you: their wage is yours now.`, 'good');
@@ -4452,13 +4538,13 @@ export class Game {
     const rle = (a) => { const out = []; let v = a[0], n = 0; for (let i = 0; i < a.length; i++) { if (a[i] === v && n < 65535) n++; else { out.push(v, n); v = a[i]; n = 1; } } out.push(v, n); return out; };
     return {
       v: 1, size: this.W, seed: this.seed, peopleOrder: this.peopleOrder, houses: this.houses, fog: this.fogOn, ai: this.aiOn, diff: this.diffKey, saved: Date.now(), tutorial: this.tutorial ? { ...this.tutorial } : null,
-      time: this.time, seasonT: this.seasonT, seasonWarned: this.seasonWarned, nextId: this.nextId, rndA: this.rndA, rollA: this.rollA, outcome: this.outcome, forfeits: this.forfeits || 0, losses: this.losses || {}, spyIntel: this.spyIntel || {}, asks: this.asks || [],
+      time: this.time, seasonT: this.seasonT, seasonWarned: this.seasonWarned, nextId: this.nextId, rndA: this.rndA, rollA: this.rollA, outcome: this.outcome, forfeits: this.forfeits || 0, losses: this.losses || {}, spyIntel: this.spyIntel || {}, asks: this.asks || [], mercSeen: this.mercSeen || {},
       units: clean(this.units), buildings: clean(this.buildings), villages: clean(this.villages), wanderers: clean(this.wanderers), projectiles: clean(this.projectiles),
       players: clean(this.players), known: this.known, offers: clean(this.offers), opinion: this.opinion, whyOp: this.whyOp, letters: clean(this.letters), cool: this.cool, nextLetter: this.nextLetter, snub: this.snub, rel: this.rel, relSince: this.relSince,
       alertT: this.alertT, winHold: this.winHold, richHold: this.richHold, named: this.named.map((x) => (x ? [...x] : [])),
       resAmt: this.resources.map((r) => r.amount), resCov: this.resources.filter((r) => r.covered).map((r) => r.id), seen: this.seen.map(rle), vis: this.vis.map(rle), mem: this.mem, vmem: this.vmem, amem: this.amem, battles: this.battles, battleLog: this.battleLog, nextBattle: this.nextBattle, warBook: this.warBook, warsPast: this.warsPast,
       coalitions: this.coalitions, wrongs: this.wrongs, coalEnd: this.coalEnd, nextCoalition: this.nextCoalition,
-      timers: clean({ visT: this.visT, _opT: this._opT, _crewT: this._crewT, _crewV: this._crewV, _refitT: this._refitT, _sallyT: this._sallyT, _inflT: this._inflT, _infl: this._infl, _stance: this._stance || {}, _batT: this._batT, _coalT: this._coalT, _needT: this._needT, _needN: this._needN }),   // (the houses' cached readings of each other: a load re-reading them early played on differently, T-055)
+      timers: clean({ visT: this.visT, _opT: this._opT, _crewT: this._crewT, _crewV: this._crewV, _refitT: this._refitT, _sallyT: this._sallyT, _inflT: this._inflT, _infl: this._infl, _stance: this._stance || {}, _batT: this._batT, _coalT: this._coalT, _needT: this._needT, _needN: this._needN, _mercSeenT: this._mercSeenT }),   // (the houses' cached readings of each other: a load re-reading them early played on differently, T-055)
     };
   }
   restore(d) {
@@ -4466,7 +4552,7 @@ export class Game {
     if (!d || d.v !== 1) throw new Error('This save is from a different version.');
     this.reset({ seed: d.seed, houses: d.houses, fog: d.fog, ai: d.ai, diff: d.diff, order: d.peopleOrder, size: d.size || 320 });   // (a save brings its own board size: T57)
     this.tutorial = d.tutorial ? { step: d.tutorial.step | 0, done: !!d.tutorial.done, ...(Number.isInteger(d.tutorial.foe) ? { foe: d.tutorial.foe } : {}), ...(d.tutorial.retreated ? { retreated: true } : {}) } : null;
-    this.time = d.time; this.seasonT = d.seasonT ?? (d.tutorial && !d.tutorial.done ? 0 : d.time); this.seasonWarned = d.seasonWarned ?? -1; this.nextId = d.nextId; this.outcome = d.outcome; this.forfeits = d.forfeits || 0; this.losses = d.losses || {}; this.spyIntel = d.spyIntel || {}; this.asks = d.asks || []; this._stance = {};
+    this.time = d.time; this.seasonT = d.seasonT ?? (d.tutorial && !d.tutorial.done ? 0 : d.time); this.seasonWarned = d.seasonWarned ?? -1; this.nextId = d.nextId; this.outcome = d.outcome; this.forfeits = d.forfeits || 0; this.losses = d.losses || {}; this.spyIntel = d.spyIntel || {}; this.asks = d.asks || []; this._stance = {}; this.mercSeen = d.mercSeen || {};
     this._ug = null; this.units = d.units; this.buildings = d.buildings; this.villages = d.villages; this.wanderers = d.wanderers; this.projectiles = d.projectiles;
     this.players = d.players; this.known = d.known; this.offers = d.offers; this.snub = d.snub; if (d.opinion) { this.opinion = d.opinion; this.whyOp = d.whyOp || {}; this.letters = d.letters || []; this.cool = d.cool || {}; this.nextLetter = d.nextLetter || 1; } this.rel = d.rel; this.relSince = d.relSince;
     this.alertT = d.alertT; this.winHold = d.winHold; this.richHold = d.richHold; this.named = d.named.map((x) => new Set(x));

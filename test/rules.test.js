@@ -3242,6 +3242,93 @@ test('mercenary companies (T78): hired whole at a tavern for coin, Trained, no c
   const line = readFileSync(new URL('../README.md', import.meta.url), 'utf8').split('\n').find((l) => l.startsWith('- **Mercenary companies**')) || '';
   for (const k of MERC.order) assert.ok(line.includes(`**${MERC[k].label}** (${MERC[k].cost} coin`), `README gives the ${MERC[k].label}' price`);
 });
+test('buy a foe\'s company (T79): at war, seen, priced at MERC.buy x the hire; refused while its paymaster pays well and is near; it turns; saved; rivals try it', async () => {
+  const { MERC } = await import('../js/config.js');
+  const { hireMercs } = await import('../js/ai.js');
+  const g = mk(), p = g.players[PLAYER], r = g.players[1], rs = g.seatOf(1);
+  const rtav = g.addBuilding('tavern', 1, Math.round(rs.x + 7), Math.round(rs.y - 3), true); g.recomputeWalk();
+  r.gold = 5000; assert.equal(g.hireCompany(1, rtav.id, 'black'), true);
+  const men = g.mercsOf(1, 'black'), price = g.buyPrice('black');
+  assert.equal(price, Math.round(MERC.black.cost * MERC.buy / 10) * 10);
+  p.gold = 5000; p.mercT = 0;
+  assert.match(g.buyWhy(PLAYER, 'bows'), /serve nobody/);
+  assert.match(g.buyWhy(PLAYER, 'black'), /not at war/);
+  g.rel[1][PLAYER] = g.rel[PLAYER][1] = 'war';
+  g.mercSeen = {};
+  assert.match(g.buyWhy(PLAYER, 'black'), /eyes have not found/, 'fog-honest: never seen');
+  // seen: noted by the tick from the player's sight
+  const was = g.fogOn; g.fogOn = false; g._mercSeenT = 0; g.noteCompanies(); g.fogOn = was;
+  assert.ok(g.companySeen(PLAYER, 'black'));
+  assert.equal(g.companySeen(2, 'black'), true, 'every house that saw them notes them');
+  // paid well and near its paymaster's lands: refused
+  r.gold = 5000;
+  assert.ok(g.companyNear('black'));
+  assert.equal(g.applyIntent({ team: PLAYER, type: 'buycompany', company: 'black' }), false);
+  assert.match(g.diploNote, /stand by/);
+  // a thin purse at home: they listen
+  r.gold = Math.floor(g.mercWage(1) * MERC.loyal) - 1;
+  assert.equal(g.buyWhy(PLAYER, 'black'), null);
+  // or a full purse, far afield
+  r.gold = 5000; for (const u of men) { u.x = 2.5; u.y = g.H - 2.5; }
+  assert.ok(!g.companyNear('black') || g.buildings.some((b) => b.team === 1 && Math.hypot(b.x - 2.5, b.y - g.H + 2.5) <= MERC.near));
+  if (!g.companyNear('black')) assert.equal(g.buyWhy(PLAYER, 'black'), null, 'far from his lands: they listen');
+  // the price in hand
+  p.gold = price - 1; assert.match(g.buyWhy(PLAYER, 'black'), /Not enough goods to buy the Black Band/);
+  p.gold = price + 100; r.gold = 0;
+  assert.equal(g.applyIntent({ team: PLAYER, type: 'buycompany', company: 'black' }), true);
+  assert.equal(p.gold, 100); assert.equal(g.companyHeldBy('black'), PLAYER);
+  assert.ok(men.every((u) => u.team === PLAYER && u.merc === 'black' && u.task.type === 'idle'));
+  assert.ok(p.mercT > g.time, 'the buyer waits before the next'); assert.equal(p.mercsBought, 1);
+  assert.ok(g.events.some((m) => /Black Band take your/.test(m.text)));
+  assert.match(g.buyWhy(PLAYER, 'black'), /already serve you/);
+  // saved
+  const h = new Game({ seed: 8, houses: 3, ai: false }); h.restore(JSON.parse(JSON.stringify(g.serialize())));
+  assert.deepEqual(h.companiesOf(PLAYER), ['black']); assert.deepEqual(h.mercSeen, g.mercSeen);
+  // reset clears what was seen
+  const k = new Game({ seed: 8, houses: 3, ai: false }); k.mercSeen = { 0: { black: 1 } }; k.reset({ seed: 9, houses: 3, ai: false }); assert.deepEqual(k.mercSeen, {});
+  // a rival at war tries it on the player's company, away from his lands, keeping MERC.aiSpare
+  for (const u of men) { u.x = rs.x + 2; u.y = rs.y + 2; }   // (marched into the rival's own ground)
+  rtav.hp = 0;   // (no tavern of its own: buying needs none)
+  g.mercSeen[1] = { black: g.time }; r.gold = price + MERC.aiSpare - 1; r.mercT = 0; r.mercLook = 0; r.broke = false;
+  hireMercs(g, 1, r, g.time); assert.equal(g.companyHeldBy('black'), PLAYER, 'not without the spare');
+  r.gold += 2; r.mercLook = 0;
+  const pg = p.gold; p.gold = 0;   // (a bare purse: no loyalty to hold them)
+  assert.equal(g.buyWhy(1, 'black'), null);
+  hireMercs(g, 1, r, g.time);
+  assert.equal(g.companyHeldBy('black'), 1, 'bought back'); assert.ok(g.events.some((m) => /bought the Black Band from under you/.test(m.text)));
+  p.gold = pg;
+  // the UI wires it
+  const ui = readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8');
+  assert.ok(ui.includes("case 'buycompany':") && ui.includes('this.buyRow(t)') && ui.includes('this.buyRow(u.team)'));
+});
+test('pay off your own company (T-159): a last MERC.payoff seconds of wage and they march off; refused without the coin; rivals at peace with a thin purse pay theirs off', async () => {
+  const { MERC, WAGE } = await import('../js/config.js');
+  const { hireMercs } = await import('../js/ai.js');
+  const g = mk(), p = g.players[PLAYER], seat = g.seatOf(PLAYER);
+  const tav = g.addBuilding('tavern', PLAYER, Math.round(seat.x + 7), Math.round(seat.y - 3), true); g.recomputeWalk();
+  p.gold = 5000; assert.equal(g.hireCompany(PLAYER, tav.id, 'bows'), true);
+  assert.match(g.payoffWhy(PLAYER, 'lances'), /do not serve you/);
+  const due = g.payoffDue(PLAYER, 'bows'), wage = g.mercsOf(PLAYER, 'bows').reduce((a, u) => a + WAGE[u.kind] * MERC.wage, 0);
+  assert.equal(due, Math.ceil(wage * MERC.payoff));
+  p.gold = due - 1; assert.equal(g.applyIntent({ team: PLAYER, type: 'payoff', company: 'bows' }), false); assert.match(g.diploNote, /to pay off the Marcher Bows/);
+  p.gold = due + 5; assert.equal(g.applyIntent({ team: PLAYER, type: 'payoff', company: 'bows' }), true);
+  assert.equal(p.gold, 5); g.cleanup(); assert.equal(g.mercsOf(PLAYER).length, 0); assert.equal(g.companyHeldBy('bows'), -1, 'free for hire again');
+  assert.ok(g.events.some((m) => /Marcher Bows take their last/.test(m.text)));
+  // a rival at peace with everyone and its purse under MERC.aiSpare pays its company off; at war it keeps it
+  const r = g.players[1], rs = g.seatOf(1), rt = g.addBuilding('tavern', 1, Math.round(rs.x + 7), Math.round(rs.y - 3), true); g.recomputeWalk();
+  r.gold = 5000; g.hireCompany(1, rt.id, 'black');
+  g.rel[1][2] = g.rel[2][1] = 'war'; r.gold = MERC.aiSpare - 1; r.mercLook = 0; hireMercs(g, 1, r, g.time); assert.deepEqual(g.companiesOf(1), ['black'], 'kept at war');
+  g.rel[1][2] = g.rel[2][1] = 'peace'; r.mercLook = 0; hireMercs(g, 1, r, g.time); g.cleanup(); assert.deepEqual(g.companiesOf(1), [], 'paid off at peace');
+  const ui = readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8');
+  assert.ok(ui.includes("case 'payoff':") && ui.includes('this.payoffRow(u.merc)'));
+});
+test('the README counts the tips (T-158): the Layout line gives their number and the first-sight list names each one', () => {
+  const md = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const words = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];
+  assert.ok(md.includes(`tips on first sight: ${words[TIPS.length]} tips`), `README Layout says ${words[TIPS.length]} tips`);
+  const line = md.split('\n').find((l) => l.startsWith('**Tips on first sight.**')) || '';
+  for (const [id, w] of Object.entries({ need: 'asking', hoard: 'overflowing', winter: 'winter' })) assert.ok(line.includes(w), `the first-sight list names the ${id} tip`);
+});
 test('the tavern says what it does (T-151): its text names the wanderers and companies, and the roster title reads TAVERN_REFRESH', () => {
   assert.match(BUILDINGS.tavern.info, /wanderers and mercenary companies/);
   const ui = readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8');
