@@ -9,7 +9,7 @@ import { OBJECTIVES } from '../js/objectives.js';
 import { TIPS, TIP_IDS, TIP_GAP, TIP_STORE, dueTip, tipMemory, noteTips, loadSeen, saveSeen } from '../js/tips.js';
 import { TUTORIAL, LESSONS, lessonAt, lessonContext, lessonTarget, lessonHint, wonVillage, tutorFoe, foeFelled } from '../js/tutorial.js';
 import { TUTOR_FOE, SIGNAL, DEFEND_R, MINE_JOBS, MINE_MAX_WORKERS, RETREAT, WARCRY, routWords, countWord, shareWord } from '../js/config.js';
-import { deliberate as dip_deliberate, intel, stance, pressWar, dread, allianceNeed, judge as dip_judge, pactWhy, drift as dip_drift, strength as dip_strength } from '../js/diplomacy.js';
+import { deliberate as dip_deliberate, intel, stance, pressWar, dread, allianceNeed, judge as dip_judge, pactWhy, drift as dip_drift, strength as dip_strength, STANCE as STANCE_D } from '../js/diplomacy.js';
 import { updateCoalitions, coalitionOf, coalitionAgainst, coalitionWords, boundTo, wronged, coalitionCall } from '../js/diplomacy.js';
 import { COALITION, BATTLE, BATTLE_CLASS, DISTRICT, WARE_JOY, DEMOLISH } from '../js/config.js';
 import { battleWords, battlesOf, newBattle, battleRow, menWords, battleSides, battleTrade, battleMarks, battleLitter } from '../js/battle.js';
@@ -539,6 +539,12 @@ test('gaps: an ultimatum is a letter - pay and the peace holds; refuse and it is
   pressWar(g, 1, PLAYER); const o2 = g.offers.find((x) => x.from === 1 && x.kind === 'tribute');
   g.respondOffer(PLAYER, 1, false, o2.id); fake(g);
   assert.equal(pressWar(g, 1, PLAYER), true); assert.equal(g.rel[1][0], 'war', 'refusing is war');
+  // T-161: an ultimatum the house let drop is old news; pressing again months later warns afresh, never war at once
+  const h = mk(); h.known[0][1] = h.known[1][0] = true; h.players[PLAYER].gold = 500;
+  fake(h); pressWar(h, 1, PLAYER); const first = h.players[1].ultimatum; assert.ok(first);
+  h.time += STANCE_D.stale + 1; h.offers = h.offers.filter((x) => x.id !== first.id); fake(h);   // its letter long expired
+  assert.equal(pressWar(h, 1, PLAYER), false, 'no war on a stale ultimatum'); assert.notEqual(h.rel[1][0], 'war');
+  assert.equal(h.players[1].ultimatum.at, h.time, 'a fresh ultimatum'); assert.ok(h.offers.some((x) => x.from === 1 && x.kind === 'tribute' && x.id === h.players[1].ultimatum.id));
 });
 
 test('gaps: you can pull down a building of your own (a third back) or cancel a site (four fifths back)', () => {
@@ -3069,6 +3075,11 @@ test('villages that ask (T56): grain, a guard, a feast after a victory; met by t
   for (let i = 0; i < NEED.look; i++) { r._needT = 0; r.updateNeeds(1); }
   assert.equal(rv.need?.kind, 'guard'); rp.needLook = 0; answerNeeds(r, 1, rp, r.time);
   assert.equal(guard.task.type, 'enter'); assert.equal(guard.task.targetId, rv.id, 'its nearest idle soldier goes in');
+  // T-163: one answer can meet several requests (a feast feeds every held village near its keep): the next one, met already, is passed by
+  { const vs = [rv, r.villages.find((x) => x !== rv)]; vs[1].owner = 1; r.needsOf = () => vs;
+    for (const x of vs) x.need = { kind: 'grain', team: 1, until: r.time + 60, at: r.time };
+    let fed = 0; r.feedWhy = () => null; r.feedVillage = () => { fed++; for (const x of vs) x.need = null; return true; };
+    rp.food = 5000; rp.needLook = 0; assert.doesNotThrow(() => answerNeeds(r, 1, rp, r.time)); assert.equal(fed, 1, 'answered once'); }
   // the rules make requests without a roll: the seeded streams are untouched
   const src = readFileSync(new URL('../js/game.js', import.meta.url), 'utf8'), body = src.slice(src.indexOf('  // ---- villages that ask (T56)'), src.indexOf('  // ---- feeding a village (T53)'));
   assert.ok(body.length > 100 && !/roll\(|rnd\(|Math\.random/.test(body), 'no roll in the request rules');
@@ -3386,6 +3397,60 @@ test('seasons (T07): the year turns from spring, farms follow the season, winter
   const rd = readFileSync(new URL('../README.md', import.meta.url), 'utf8'), sec = rd.slice(rd.indexOf('## Seasons'), rd.indexOf('## Rules in one page'));
   for (const w of [`${S.len} s each`, `${Math.round(S.autumn.farm * 100)}% at the autumn harvest`, `eats ${S.winter.eat} grain a second`, `${S.climate.winter.eat} in the Winter lands`, `${S.warn} s before winter`, `${Math.round(S.hungry.work * 100)}%`, `${S.hungry.loyalty} loyalty a second`, `${S.winter.village} times`]) assert.ok(sec.includes(w), `README Seasons says ${w}`);
   assert.match(CONFIG.BUILDINGS.farm.info, /autumn harvest, none in winter/);
+});
+test('winter in the field (T81): a host far from home wears down to the floor, home, inside or hired it does not; rivals read the season for war and peace', () => {
+  const S = CONFIG.SEASON, F = S.field, g = new Game({ seed: 8, houses: 3, ai: false, size: MAP_SIZES.small });
+  g.biome = 'temperate';
+  const seat = g.seatOf(PLAYER);
+  // find a spot far from every place of the house
+  let spot = null;
+  for (let y = 5; y < g.H - 5 && !spot; y += 3) for (let x = 5; x < g.W - 5 && !spot; x += 3) if (!g.homeOf(PLAYER).some((h) => Math.hypot(h.x - x, h.y - y) < F.r + 10)) spot = [x, y];
+  assert.ok(spot, 'a spot far from home');
+  const out = g.addUnit('footman', PLAYER, spot[0], spot[1]), home = g.addUnit('footman', PLAYER, seat.x + 3, seat.y + 4);
+  const hired = g.addUnit('footman', PLAYER, spot[0] + 1, spot[1]); hired.merc = 'lances';
+  const serf = g.addUnit('serf', PLAYER, spot[0], spot[1] + 1);
+  // not in summer
+  g.seasonT = S.len + 1; g.updateSeason(1); assert.equal(out.hp, out.maxHp); assert.ok(!out.cold);
+  // winter: once a second, chill times hurt of full health
+  g.seasonT = 3 * S.len + 1.5; g.updateSeason(1);
+  assert.equal(out.cold, true); assert.ok(Math.abs(out.hp - out.maxHp * (1 - F.hurt * g.climate().chill)) < 1e-6, `worn: ${out.hp}`);
+  assert.ok(!home.cold && home.hp === home.maxHp, 'at home he is warm'); assert.ok(!hired.cold && hired.hp === hired.maxHp, 'a company has its tents');
+  assert.ok(!serf.cold && serf.hp === serf.maxHp, 'serfs are not a host');
+  // a half-second step that crosses no whole second does nothing; it never goes below the floor
+  const h1 = out.hp; g.seasonT = 3 * S.len + 2.1; g.updateSeason(0.3); assert.equal(out.hp, h1);
+  out.hp = out.maxHp * (F.floor + 0.001); for (let i = 0; i < 10; i++) g.updateSeason(1);
+  assert.equal(g.seasonKey(), 'winter'); assert.ok(Math.abs(out.hp - out.maxHp * F.floor) < 1e-6, `never below the floor: ${out.hp}`);
+  // spring clears the mark; a building raised beside him shelters him next winter
+  g.seasonT = 4 * S.len - 0.5; g.updateSeason(1); assert.equal(g.seasonKey(), 'spring'); assert.ok(!out.cold);
+  g.seasonT = 7 * S.len + 1.5; g.updateSeason(1); assert.equal(out.cold, true);
+  g.addBuilding('tower', PLAYER, Math.round(out.x) + 4, Math.round(out.y), true); g.seasonT += 1; g.updateSeason(1); assert.ok(!out.cold, 'a tower of his house beside him');
+  // inside a building he is warm
+  out.inside = 1; g.seasonT += 1; g.updateSeason(1); assert.ok(!out.cold); out.inside = 0;
+  // a desert winter is mild: no cold
+  g.biome = 'desert'; const d = g.addUnit('footman', PLAYER, spot[0], spot[1] + 2); g.seasonT += 1; g.updateSeason(1); assert.ok(!d.cold && d.hp === d.maxHp);
+  g.biome = 'temperate';
+  // the mark is saved with the unit; reset starts warm
+  const hs = new Game({ seed: 8, houses: 3, ai: false, size: MAP_SIZES.small }); hs.restore(JSON.parse(JSON.stringify(g.serialize())));
+  assert.equal(hs.byId.get(d.id).cold, d.cold);
+  // rivals: a war opened from late autumn to winter asks SEASON.war.damp more, unless far stronger; at war winter tires them
+  const r = 1, b = 2; g._stance = {};
+  g.seasonT = S.len + 5; const sum = stance(g, r, b); g._stance = {};
+  g.seasonT = 3 * S.len - S.war.lead + 1; const lateAut = stance(g, r, b); g._stance = {};
+  const strong = dip_strength(g, r) >= dip_strength(g, b) * S.war.strong;
+  assert.ok(strong ? lateAut.war === sum.war : Math.abs(sum.war - lateAut.war - S.war.damp) < 1e-9, `late autumn damps war (${sum.war} -> ${lateAut.war})`);
+  if (!strong) assert.ok(lateAut.reasons.some((x) => /winter is no time to march/.test(x.text)));
+  g.seasonT = 2 * S.len + 5; g._stance = {}; assert.equal(stance(g, r, b).war, sum.war, 'early autumn: no damp');
+  g.setRelation(r, b, 'war'); g.seasonT = S.len + 5; g._stance = {}; const ws = stance(g, r, b);
+  g.seasonT = 3 * S.len + 5; g._stance = {}; const ww = stance(g, r, b);
+  assert.ok(ww.weariness >= Math.min(1, ws.weariness + S.war.tire) - 1e-9 && ww.reasons.some((x) => /drags into winter/.test(x.text)));
+  g.players[r].hungry = true; g._stance = {}; const wh = stance(g, r, b);
+  assert.ok(wh.weariness >= Math.min(1, ws.weariness + S.war.hungry) - 1e-9 && wh.reasons.some((x) => /stores are bare/.test(x.text)));
+  // the card and the season tip say so
+  const uis = readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8');
+  assert.ok(uis.includes('this.coldLine(u)'));
+  out.cold = true; g.seasonT = 3 * S.len + 5; assert.match(seasonText(g, g.players[PLAYER]).tip, /wear down in the cold/);
+  const rd = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  assert.ok(rd.includes(`more than ${F.r} tiles`) && rd.includes(`${Math.round(F.floor * 100)}%`), 'README names the cold');
 });
 test('a retreat to a keep on the board\'s edge stays on the board (T-157): a slot past the edge is the edge, and nobody freezes off the map', () => {
   const g = new Game({ seed: 8, houses: 3, ai: false, size: MAP_SIZES.small }), H = g.H, W = g.W;

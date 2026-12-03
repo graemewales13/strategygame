@@ -35,6 +35,7 @@ const uiImg = (group, key, fallback = '', cls = 'ico') => { const u = uiArt(grou
 // the face for a person: a far-lander's own portrait, a ruler's portrait for a king, else the unit art
 const faceOf = (u) => (u.far && uiArt('portraits', u.far)) || (u.kind === 'king' && uiArt('portraits', RULER_ART[HOUSES[u.team]?.faction])) || null;
 const WORK_GLYPH = { hall: '🏛', temple: '🕯', wall: '🧱' };
+const COLD_GLYPH = () => uiImg('orders', 'cold', '❄', 'tico');   // winter's cold (T81) until the frost mark is painted (priority 44)
 const MERC_GLYPH = '💰';   // mercenary companies (T78) until the purse mark is painted (priority 42)   // crown works (T12) until their icons are painted (priority 41)
 const GLYPH = {
   cottage: '⌂', farm: '≋', mill: '✢', warehouse: '▣', market: '⚖', barracks: '⚔', archery: '➶', stable: '♞', tower: '♜',
@@ -1151,7 +1152,7 @@ export class UI {
         const who = far ? `${esc(far.label)} from ${esc(far.land)}<br>` : u.name ? `${u.trait ? `${esc(TRAITS[u.trait]?.label || '')}${u.origin ? ' of ' + esc(u.origin) : ''}<br>` : u.origin ? `Born in ${esc(u.origin)}<br>` : ''}` : '';
         html = `${portrait(u.kind, HOUSES[u.team].accent, u.team, faceOf(u) || undefined)}<div class="seltitle">${esc(u.name || (u.kind === 'camel' ? packOf(u.team).one.replace(/^./, (c) => c.toUpperCase()) : st.label))} <small style="color:${HOUSES[u.team].accent};font-size:12px">${u.captain ? 'Captain · ' : ''}${esc(u.title || st.label)} · ${esc(HOUSES[u.team].short)}</small></div><div class="selsub">${who}${esc(st.info)}</div>
           ${mine ? `<div class="stat"><label>Can</label><span>${esc(ABILITIES[u.kind] || '')}</span></div>` : this.foeRow(u.team)}
-          <div class="stat"><label>Health</label><div class="meter"><i class="hp" style="width:${(u.hp / u.maxHp) * 100}%"></i></div><span class="v">${Math.ceil(u.hp)}/${u.maxHp}</span></div>
+          <div class="stat"><label>Health</label><div class="meter"><i class="hp" style="width:${(u.hp / u.maxHp) * 100}%"></i></div><span class="v">${Math.ceil(u.hp)}/${u.maxHp}</span></div>${this.coldLine(u)}
           <div class="stat"><label>Damage</label><span>${st.dmg ? g.shownDamage(u).toFixed(0) : '0'}${st.range > 1.6 ? ' ranged' : ''}</span><label>Speed</label><span>${(u.speed ?? st.speed).toFixed(1)}</span></div>
           ${counterWords(u.kind) ? `<div class="stat"><label>Counters</label><span class="counter" data-tip="${encodeURIComponent('<b>Unit counters</b><br>Spears stop horse, horse rides down bowmen and siege crews, arrows shoot down foot. The share is added to every blow against that kind.')}">${counterWords(u.kind)}</span></div>` : ''}
           ${g.ranked(u) ? this.rankRow(u) : ''}
@@ -1512,6 +1513,13 @@ export class UI {
     const g = this.game, c = MERC[k]; if (!c) return '';
     const why = g.payoffWhy(PLAYER, k), due = g.payoffDue(PLAYER, k);
     return `<div class="drow"><button class="dbtn sm" data-act="payoff" data-company="${k}" ${why ? 'disabled' : ''} data-tip="${encodeURIComponent(`<b>Pay off the ${c.label}</b><br>${due} coin (a last ${Math.round(MERC.payoff / 60) === 1 ? 'minute' : Math.round(MERC.payoff / 60) + ' minutes'} of their wage) and they march off down the road, their wage off your purse. Better than going broke: unpaid, they would sell their swords to a house at war with you.${why ? `<br><span class="need">${esc(why)}</span>` : ''}`)}">${uiImg('orders', 'merc', MERC_GLYPH, 'tico')} Pay off the ${esc(c.label)} (${due}c)</button></div>`;
+  }
+  // T81: winter's cold on a man far from his house's lands (SEASON.field), with why and how to end it
+  coldLine(u) {
+    if (!u.cold) return '';
+    const F = SEASON.field, g = this.game, floor = Math.round(F.floor * 100), mine = u.team === PLAYER;
+    const tip = `<b>Cold</b><br>Winter in ${esc(g.biomeLabel || 'the valley')} (${esc(g.climate().note)}): ${mine ? 'he stands' : 'they stand'} more than ${F.r} tiles from every building and village of ${mine ? 'your' : 'their'} house and ${mine ? 'loses' : 'lose'} ${(F.hurt * (g.climate().chill ?? 1) * 100).toFixed(1)}% of full health a second, down to ${floor}%.${mine ? ' Bring him home, inside a building, or build near him; spring ends it. A hired company camps in its own tents and does not feel it.' : ''}`;
+    return `<div class="stat" data-tip="${encodeURIComponent(tip)}"><label>${COLD_GLYPH()} Cold</label><span class="bad">Far from home in winter: wearing down to ${floor}%</span></div>`;
   }
   // T78: a hired man's contract on his card
   mercLine(u) {

@@ -1092,8 +1092,8 @@ export class Game {
     this.seasonWalk = this.seasonMul('walk');
     if (key !== was) {
       const s = SEASON[key];
-      this.log(PLAYER, key === 'winter' ? `Winter comes: ${this.climate().note}. Farms lie still and your people eat about ${this.winterRate(PLAYER).toFixed(1)} grain a second from the stockpile.` : `${s.label} (year ${this.seasonYear()}). ${s.info}`, key === 'winter' ? 'warn' : 'info');
-      if (key !== 'winter') for (const p of this.players) p.hungry = false;
+      this.log(PLAYER, key === 'winter' ? `Winter comes: ${this.climate().note}. Farms lie still and your people eat about ${this.winterRate(PLAYER).toFixed(1)} grain a second from the stockpile.${this.climate().chill > 0 ? ` Soldiers more than ${SEASON.field.r} tiles from your buildings and villages wear down in the cold.` : ''}` : `${s.label} (year ${this.seasonYear()}). ${s.info}`, key === 'winter' ? 'warn' : 'info');
+      if (key !== 'winter') { for (const p of this.players) p.hungry = false; for (const u of this.units) if (u.cold) u.cold = false; }
     }
     if (key === 'autumn' && this.seasonLeft() <= SEASON.warn && this.seasonWarned !== Math.floor(this.seasonT / SEASON.len)) {
       this.seasonWarned = Math.floor(this.seasonT / SEASON.len);
@@ -1112,6 +1112,18 @@ export class Game {
       const hungry = eat > 0 && p.food < 1;
       if (hungry && !p.hungry && p.team === PLAYER) this.log(PLAYER, 'The stockpile is bare and your people go hungry: serfs gather slower and your villages grumble until spring or fresh grain.', 'bad');
       p.hungry = hungry;
+    }
+    if (Math.floor(this.seasonT) !== Math.floor(this.seasonT - dt)) this.winterField();   // once a second, from the saved clock (T81)
+  }
+  // T81: winter wears down a host far from home (SEASON.field): u.cold marks who feels it, for the card; a load recomputes it within a second
+  homeOf(team) { return [...this.villagesOf(team), ...this.teamB(team).filter((b) => b.team === team && b.hp > 0 && b.built >= 1)]; }
+  winterField() {
+    const F = SEASON.field, chill = this.climate().chill ?? 1, homes = new Map();
+    for (const u of this.units) {
+      if (u.hp <= 0 || u.inside || u.merc || u.team < 0 || chill <= 0 || !this.ranked(u)) { if (u.cold) u.cold = false; continue; }
+      let h = homes.get(u.team); if (!h) homes.set(u.team, h = this.homeOf(u.team));
+      u.cold = !h.some((x) => Math.hypot(x.x - u.x, x.y - u.y) <= F.r + (x.size || 0) / 2);
+      if (u.cold && u.hp > u.maxHp * F.floor) u.hp = Math.max(u.maxHp * F.floor, u.hp - u.maxHp * F.hurt * chill);
     }
   }
 

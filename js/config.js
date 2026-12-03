@@ -480,8 +480,15 @@ export const NEED = { look: 5, max: 3, gap: 300, gain: 8, loss: 5, aiSpare: 100,
 // The climate (BIOMES) sharpens or softens winter: `farm` and `walk` replace the winter values, `eat` multiplies the eating. The player is
 // warned `warn` seconds before winter; rivals lay grain by (`aiStore` times the winter's eating) from summer's last `aiLead` seconds.
 // Nothing rolls: the season follows from the clock, so the seeded streams are untouched.
+// T81 (slice 2): winter wears down a host far from home. Once a second in winter every soldier, recruit, scout and king out in the field (not
+// inside, not a hired company in its own tents) farther than `field.r` tiles from every finished building and held village of its own house
+// loses `field.hurt` of its full health times the climate's `chill` (none in a desert), never below `field.floor` of it (it weakens, never kills).
+// Rivals read the season too: from autumn's last `war.lead` seconds to the end of winter a house opening a war asks `war.damp` more of it
+// unless it is `war.strong` times as strong; at war, a winter adds `war.tire` to its wish for peace and a hungry winter `war.hungry`.
 export const SEASON = {
   len: 150, warn: 45, aiStore: 1.2, aiLead: 60,
+  field: { r: 18, hurt: 0.004, floor: 0.4 },
+  war: { lead: 60, damp: 0.3, strong: 2, tire: 0.15, hungry: 0.3 },
   order: ['spring', 'summer', 'autumn', 'winter'],
   spring: { label: 'Spring', farm: 0.9, forage: 1, walk: 1, info: 'Sowing: farms yield a little less.' },
   summer: { label: 'Summer', farm: 1.1, forage: 1.1, walk: 1, info: 'Long days: farms yield more.' },
@@ -489,11 +496,11 @@ export const SEASON = {
   winter: { label: 'Winter', farm: 0, forage: 0.6, walk: 0.88, eat: 0.06, village: 1.3, info: 'Farms lie still and every soul eats from the stockpile.' },
   hungry: { work: 0.75, loyalty: 0.03 },
   climate: {
-    temperate: { farm: 0, walk: 0.88, eat: 1, note: 'a common winter' },
-    steppe: { farm: 0, walk: 0.9, eat: 1.1, note: 'a dry, biting winter' },
-    desert: { farm: 0.5, walk: 1, eat: 0.7, note: 'a mild winter: farms still yield half' },
-    highland: { farm: 0, walk: 0.85, eat: 1.2, note: 'a hard mountain winter' },
-    winter: { farm: 0, walk: 0.8, eat: 1.35, note: 'the long white winter of the north' },
+    temperate: { farm: 0, walk: 0.88, eat: 1, chill: 1, note: 'a common winter' },
+    steppe: { farm: 0, walk: 0.9, eat: 1.1, chill: 1.2, note: 'a dry, biting winter' },
+    desert: { farm: 0.5, walk: 1, eat: 0.7, chill: 0, note: 'a mild winter: farms still yield half' },
+    highland: { farm: 0, walk: 0.85, eat: 1.2, chill: 1.3, note: 'a hard mountain winter' },
+    winter: { farm: 0, walk: 0.8, eat: 1.35, chill: 1.6, note: 'the long white winter of the north' },
   },
 };
 export const BELL = { r: 18, kinds: ['serf', 'scholar'], raidR: 14, foes: 2, odds: 1.5, quiet: 15 };

@@ -840,3 +840,23 @@ Causes and fixes:
 - **UI** (`js/ui.js`): *Buy the X (Nc)* under a foe's *Mercenaries* line on the Council card at war, and on the card of any man of the company, greyed with the reason; the tavern's taken company names its house; the hired man's tooltip warns how a foe could buy him. The purse mark (ARTREQUIREMENTS priority 42) heads the buttons, 💰 until painted.
 - **Test**: `test/rules.test.js` (T79): price, every refusal, the seen note, loyalty near and far, the turn, saved and reset, a rival buying the player's company. `tools/merc-smoke.cjs` buys a rival's company from its man's card at 1366x768. The chaos soak sends buy orders.
 
+
+## T-161 - A rival's dropped ultimatum later meant war with no warning (2026-12-03)
+
+- **What**: `pressWar` (`js/diplomacy.js`) keeps the ultimatum it wrote to the player in `p.ultimatum` until it declares or is paid. A house that wrote one and then turned elsewhere (another target scored higher, or, from today, winter made it hold off) left it standing. Its tribute letter expired, so when the house pressed the player again, even ten minutes later, the letter counted as refused and the house declared war at once ("You refuse me. This is war.") without a fresh warning, against DEMANDS ("warn the player with an ultimatum before declaring war"). Confirmed headless: an ultimatum, 400 s on with its letter expired, then `pressWar` returned true and the houses were at war.
+- **Fix**: an ultimatum older than `STANCE.stale` (180 s) is forgotten (its letter withdrawn) and a new one is written; the war comes only if that one goes unanswered for `STANCE.ultimatum` s.
+- **Test**: `test/rules.test.js` ("an ultimatum is a letter"): a stale ultimatum gives a fresh letter, not a war.
+
+## T-162 - Winter in the field (T81 slice 2, 2026-12-03)
+
+- **What**: the seasons (T07) made winter an economic season only; a host could campaign through it as in summer, and rivals opened wars on the eve of winter as readily as in spring.
+- **Rules** (`winterField` and `homeOf` in `js/game.js`, numbers in `SEASON.field` and `SEASON.war` in `js/config.js`): once a second in winter (counted from the saved season clock, so a loaded match plays on the same) every soldier, recruit, scout and king out in the open, of a house, more than `field.r` (18) tiles from every finished building and held village of his house (plus half a building's size) is marked `u.cold` and loses `field.hurt` (0.4%) of full health times the climate's `chill` (temperate 1, steppe 1.2, highland 1.3, Winter lands 1.6, desert 0), never below `field.floor` (40%). Inside, near home, serfs, camels, engines and hired companies (their own tents) are spared. Spring clears every mark.
+- **AI** (`readStance` in `js/diplomacy.js`): from autumn's last `war.lead` (60) s to winter's end a house not at war takes `war.damp` (0.3) off its wish for war unless `war.strong` (2) times as strong, with the reason "winter is no time to march" (a tie, so never named as a grievance in an ultimatum); at war, winter adds `war.tire` (0.15) to its weariness, a hungry winter `war.hungry` (0.3), with their reasons.
+- **UI**: a *Cold* row on the card of a man who feels it (❄ until the frost mark, ARTREQUIREMENTS priority 44, is painted), with a tooltip saying why and how to end it; the winter message, the season strip's tip (how many of yours feel it) and the winter tip name it; README *Seasons* says so.
+- **Test**: `test/rules.test.js` (T81): worn at the rate, the floor, home, inside, hired and serfs spared, a whole-second clock, a tower beside him shelters, a desert winter spares, saved; the stance damp, its exception and the winter weariness. Remaining of T81: spring floods on the fords, and rivals bringing a cold host home.
+
+## T-163 - A rival's answer to one village's request could crash its turn (2026-12-03)
+
+- **What**: today's soak (seed 3, 14:32) threw `Cannot read properties of null (reading 'kind')` in `answerNeeds` (`js/ai.js`). It walks a list of its asking villages taken before it acts, and one answer can meet several requests at once (a feast feeds every held village near its keep and meets their feast and grain requests), so the next village in the list had no request left. Pre-existing since T56; seen first today.
+- **Fix**: a village whose request is already met is passed by.
+- **Test**: `test/rules.test.js` (T56): two asking villages, the first answer meets both; answered once, no throw (fails before the fix).

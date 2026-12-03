@@ -3,7 +3,7 @@
 // and jumps with gifts, broken oaths, sacked villages and slain kings. Leaders judge requests (alliance, trade, peace, "join my war", tribute, aid)
 // from opinion, relative strength and their own temper (see KING / TEMPERS in config.js). Rival leaders also write to the player and to each other:
 // the same judging code answers a human's request, an AI's request of a human (as a letter with Accept / Decline) and an AI's request of an AI.
-import { PLAYER, HOUSES, WAR_MIN, UNITS, FARLANDS, TECH, GEAR, DOCTRINE, RETREAT, PEACE_COIN, KING, SIGNAL, COALITION, CEDE, WORKS } from './config.js';
+import { PLAYER, HOUSES, WAR_MIN, UNITS, FARLANDS, TECH, GEAR, DOCTRINE, RETREAT, PEACE_COIN, KING, SIGNAL, COALITION, CEDE, WORKS, SEASON } from './config.js';
 import { shortName } from './names.js';
 
 export const DIPLO = {
@@ -24,10 +24,12 @@ export const DIPLO = {
 //   ties       - reasons to keep the peace: trade, alliance, a common enemy, goodwill, distance, a peace just made
 //   weariness  - at war: how long it has lasted, men lost to them, an empty purse, other fronts
 // war = what pushes toward war, weighed by the ruler's temper, less the ties; peace = what pushes a house at war to end it.
-export const STANCE = { every: 4, near: 28, far: 105, guardR: 14, ultimatum: 45 };
+export const STANCE = { every: 4, near: 28, far: 105, guardR: 14, ultimatum: 45, stale: 180 };   // an ultimatum older than `stale` s is forgotten (T-161)
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
 // where a house lives: its villages, keeps, towers and barracks
 const placesOf = (g, t) => [...g.villagesOf(t), ...g.buildings.filter((b) => b.team === t && b.hp > 0 && b.built >= 1 && (b.kind === 'keep' || b.kind === 'tower' || b.kind === 'barracks'))];
+// late autumn (its last SEASON.war.lead seconds) or winter, while the year turns (T81)
+export function winterNear(g) { if (!g.seasonOn()) return false; const k = g.seasonKey(); return k === 'winter' || (k === 'autumn' && g.seasonLeft() <= SEASON.war.lead); }
 export function stance(g, a, b) {
   const c = (g._stance ||= {}), key = a + '>' + b, hit = c[key];
   if (hit && g.time - hit.at < STANCE.every) return hit;
@@ -98,9 +100,15 @@ function readStance(g, a, b) {
     why('weariness', clamp01(mins * 0.07), `the war has dragged on ${Math.round(mins)} minutes`);
     why('weariness', clamp01(lost * 0.035), `we have lost ${lost} men to them`);
     why('weariness', 0.2 * fronts, 'we fight on other fronts');
+    // the season (T81): a war dragged into winter tires a house, a hungry winter more so
+    const cold = g.seasonOn() && g.seasonKey() === 'winter' ? (g.players[a].hungry ? SEASON.war.hungry : SEASON.war.tire) : 0;
+    if (cold) { weariness = clamp01(weariness + cold); why('weariness', cold, g.players[a].hungry ? 'our stores are bare and winter bites' : 'the war drags into winter'); }
     peace = clamp01(weariness + clamp01((sb / sa - 1) * 0.5) * 0.6 - temptation * (0.3 + 0.5 * pr.aggr));
   }
-  const war = temptation * (0.45 + 0.65 * pr.aggr) + threat * (0.35 + 0.4 * pr.wary) + grudge * 0.45 - ties * (0.5 + 0.4 * pr.honor);
+  // no time to march (T81): from late autumn to the end of winter a house opens a war only if it is far the stronger
+  const late = rel !== 'war' && winterNear(g) && sa < sb * SEASON.war.strong ? SEASON.war.damp : 0;
+  why('ties', late, 'winter is no time to march', 'winter is no time to march');
+  const war = temptation * (0.45 + 0.65 * pr.aggr) + threat * (0.35 + 0.4 * pr.wary) + grudge * 0.45 - ties * (0.5 + 0.4 * pr.honor) - late;
   R.sort((x, y) => y.w - x.w);
   const mood = rel === 'war' ? (peace >= 0.55 ? 'wants peace' : 'fighting on') : war >= 0.5 ? 'means war' : war >= 0.25 ? 'wary' : ties >= 0.6 ? 'friendly' : 'at ease';
   return { prox, dist: Math.round(d), threat, temptation, ties, grudge, weariness, war, peace, mood, reasons: R, near: nearB };
@@ -508,7 +516,9 @@ export function pressWar(g, team, b) {
     record(g, team, b, 'warning', `${leaderName(g, team)} of ${nameOf(g, team)} declares war on ${nameOf(g, b)}: ${text}.`, 'note');
     return true;
   }
-  const u = p.ultimatum, said = top ? top.you : 'you stand in our way';
+  let u = p.ultimatum; const said = top ? top.you : 'you stand in our way';
+  // an ultimatum the house let drop (it turned elsewhere, or winter came) is old news: a war months later is warned afresh (T-161)
+  if (u && u.to === b && g.time - u.at > STANCE.stale) { g.offers = g.offers.filter((o) => o.id !== u.id); p.ultimatum = u = null; }
   if (!u || u.to !== b) {
     if (p.appeased?.[b] != null && g.time - p.appeased[b] < 300) return false;   // they paid: the peace is kept a while
     const purse = Math.floor(g.players[b].gold || 0), amount = Math.min(Math.floor(purse / 10) * 10, Math.max(40, Math.min(300, Math.round((purse * 0.25) / 10) * 10)));   // never more than they hold, so Accept always works

@@ -466,6 +466,7 @@ export function answerNeeds(game, team, p, t) {
   if (t < (p.needLook || 0)) return;
   p.needLook = t + 10;
   for (const v of game.needsOf(team)) {
+    if (!v.need) continue;   // met already by an earlier answer (a feast feeds every held village near its keep, T-163)
     const k = v.need.kind;
     if (k === 'grain') { if (p.food >= FEED.amount + NEED.aiSpare && !game.feedWhy(team, v)) game.feedVillage(team, v.id, FEED.amount); continue; }
     if (k === 'feast') {
