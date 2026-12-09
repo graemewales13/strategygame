@@ -1,7 +1,7 @@
 // Seasons click-through (T07): serve the repo on :8123, then `node tools/season-smoke.cjs [shot.png]`. At 1366x768 starts a Skirmish, checks
 // the season strip beside the clock reads Spring with the time to summer, moves the year to late autumn (the strip and its tip name what winter
 // will eat), then into winter with a bare stockpile (the strip turns red and says hungry), checks the strip fits the top bar and the ledger has
-// a Winter row, that a footman far from home in winter is cold with a Cold row on his card (T81), and that nothing threw. A screenshot of the HUD in winter if a path is given.
+// a Winter row, that a footman far from home in winter is cold with a Cold row on his card (T81), that he and two more make camp from the card's button and are sheltered (T83), and that nothing threw. A screenshot of the HUD in winter if a path is given.
 const { chromium } = require('playwright');
 (async () => {
   const b = await chromium.launch(); const p = await b.newPage({ viewport: { width: 1366, height: 768 } });
@@ -36,6 +36,20 @@ const { chromium } = require('playwright');
   const cold = await p.evaluate(() => { const g = window.__seven.game, u = g.byId.get(window.__cold), row = [...document.querySelectorAll('#selPanel .stat')].find((e) => /Cold/.test(e.textContent));
     return { cold: u.cold, hp: u.hp, max: u.maxHp, row: row ? row.textContent : null, fits: row ? row.getBoundingClientRect().right <= document.getElementById('selPanel').getBoundingClientRect().right + 1 : false }; });
   ok.push(['a footman far from home in winter is cold, wears down, and his card has a Cold row that fits', cold.cold && cold.hp < cold.max && /Far from home in winter/.test(cold.row || '') && cold.fits, JSON.stringify(cold)]);
+  // field camps (T83): two more beside him, the band selected, Make camp clicked on the card; the tents rise and his card says Camp
+  await p.evaluate(() => { const { game: g, ui } = window.__seven, u = g.byId.get(window.__cold); g.players[0].wood = 300;
+    const band = [u, g.addUnit('footman', 0, u.x + 1, u.y), g.addUnit('bowman', 0, u.x, u.y + 1)]; for (const o of band) o.task = { type: 'idle' };
+    ui.sel = { type: 'units', ids: band.map((o) => o.id) }; ui.sigCmd = ui.sigSel = ''; });
+  await p.waitForTimeout(900);
+  const btn = await p.evaluate(() => { const e = document.querySelector('#cmdPanel .cbtn[data-act="camp"]'); return e ? { off: e.classList.contains('off'), text: e.textContent } : null; });
+  ok.push(['a band far from home has a Make camp button', btn && !btn.off, JSON.stringify(btn)]);
+  if (btn) await p.click('#cmdPanel .cbtn[data-act="camp"]');
+  await p.waitForTimeout(300);
+  await p.evaluate(() => { const { game: g, renderer, ui } = window.__seven, c = g.camps[0]; if (c) { c.built = 1; renderer.cam.zoom = 1.6; renderer.centerOn(c.x, c.y); g.units.filter((o) => o.team === 0 && Math.hypot(o.x - c.x, o.y - c.y) < 3).forEach((o, i) => { o.x = c.x + 2.5 + i; o.y = c.y + 1.5; g.ugMove(o); }); } g.seasonT = 3 * 150 + 20.5; ui.sel = { type: 'units', ids: [window.__cold] }; ui.sigCmd = ui.sigSel = ''; });
+  await p.waitForTimeout(1800);
+  const camp = await p.evaluate(() => { const g = window.__seven.game, u = g.byId.get(window.__cold), row = [...document.querySelectorAll('#selPanel .stat')].find((e) => /Camp/.test(e.textContent));
+    return { camps: g.camps.length, wood: g.players[0].wood, cold: u.cold, row: row ? row.textContent : null }; });
+  ok.push(['the camp is made, paid for, and shelters him: no Cold, a Camp row', camp.camps === 1 && Math.floor(camp.wood) <= 261 && !camp.cold && /Sheltered in camp/.test(camp.row || ''), JSON.stringify(camp)]);
   if (process.argv[2]) await p.screenshot({ path: process.argv[2] });
   for (const [k, v, why] of ok) console.log(v ? 'ok  ' : 'FAIL', k, v ? '' : why || '');
   console.log('errors', JSON.stringify(errs)); await b.close(); process.exit(errs.length || ok.some(([, v]) => !v) ? 1 : 0);

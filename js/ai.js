@@ -4,7 +4,7 @@
 
 import { deliberate, DIPLO, stance, pressWar, STANCE, coalitionOf } from './diplomacy.js';
 import { curveAt, blendPlan, lerp, clamp } from './learn.js';
-import { BUILDINGS, UNITS, NODE_RES, PLAYER, MATS, MINE_MAX_WORKERS, KING, WAGE_FREE, ALL_GOODS, RES_VALUE, CAPTAIN, FOUND, DOCTRINE, HOUSES, GEAR, GEAR_KEYS, GUARD, GARRISON, SPY_COVER, SIEGE, SIEGE_STORE, BELL, PATROL, EXPLORE, FEAST, FEED, NEED, WORKS, SIGNAL, COUNTER, COUNTER_AI, UNIT_CLASS, DEFEND_R, WARCRY, COALITION, HEIR, MERC } from './config.js';
+import { BUILDINGS, UNITS, NODE_RES, PLAYER, MATS, MINE_MAX_WORKERS, KING, WAGE_FREE, ALL_GOODS, RES_VALUE, CAPTAIN, FOUND, DOCTRINE, HOUSES, GEAR, GEAR_KEYS, GUARD, GARRISON, SPY_COVER, SIEGE, SIEGE_STORE, BELL, PATROL, EXPLORE, FEAST, FEED, NEED, WORKS, SIGNAL, COUNTER, COUNTER_AI, UNIT_CLASS, DEFEND_R, WARCRY, COALITION, HEIR, MERC, CAMP } from './config.js';
 
 const WAR_AFTER_DEFAULT = 600;   // seconds of peace before any house marches on another: time to build an economy and an army first
 const PLAN = [
@@ -164,6 +164,7 @@ function think(game, team, p) {
     const near = game.nearestNode(seat.x, seat.y, res, 28, team) || game.nearestNode(u.x, u.y, res, 1e9, team) || game.nearestNode(u.x, u.y, 'wood', 1e9, team);
     if (near) { game.cmdGather([u], near); working[NODE_RES[near.kind]]++; }
   }
+  reachForWork(game, team, p, seat, serfs, t);
 
   // 4. army
   const army = game.militaryOf(team);
@@ -294,6 +295,7 @@ function think(game, team, p) {
   holdFeast(game, team, p, t);
   raiseWorks(game, team, p, t);
   hireMercs(game, team, p, t);
+  makeCamps(game, team);
   feedVillages(game, team, p, t);
   answerNeeds(game, team, p, t);
   courtVillages(game, team, p, seat, army, need, t);
@@ -825,4 +827,34 @@ export function treasury(game, team, p, seat, serfs) {
     const spot = findSpot(game, team, seat, 'village');
     if (spot) game.place(team, 'village', spot[0], spot[1]);
   }
+}
+
+// T83: a host standing in winter's cold (CAMP.ai or more of it within CAMP.r of one man) makes camp where it stands, by the player's rule
+export function makeCamps(game, team) {
+  if (game.seasonKey?.() !== 'winter') return;
+  const cold = game.units.filter((u) => u.team === team && u.cold && u.hp > 0 && !u.inside && !u.merc);
+  if (cold.length < CAMP.ai) return;
+  for (const u of cold) {
+    const band = cold.filter((o) => Math.hypot(o.x - u.x, o.y - u.y) <= CAMP.r);
+    if (band.length < CAMP.ai) continue;
+    if (!game.campWhy(team, band)) { game.applyIntent({ team, type: 'camp', ids: band.map((o) => o.id) }); return; }
+  }
+}
+
+// T-164: a house whose ruled ground holds nothing left to gather (every tree, grain and ore node on it used up) left its serfs idle for
+// good: serfs gather only on ground the house rules (RULE). It now raises a drop-off beside the nearest timber stand off its ground, which
+// brings that stand under its rule, once every 30 s while half its serfs or more stand idle and no such site is rising.
+export function reachForWork(game, team, p, seat, serfs, t) {
+  if (!seat || serfs.length < 2 || (p.reachT ?? -1e9) > t - 30) return false;
+  const idle = serfs.filter((u) => u.task.type === 'idle' && !u.inside);
+  if (idle.length * 2 < serfs.length) return false;
+  if (['wood', 'food', 'gold'].some((r) => game.nearestNode(seat.x, seat.y, r, 1e9, team))) return false;   // there is work on its ground: the share above finds it
+  if (game.buildings.some((b) => b.team === team && b.hp > 0 && b.built < 1 && (b.kind === 'mill' || b.kind === 'warehouse' || b.kind === 'market'))) return false;
+  const kind = ['mill', 'warehouse', 'market'].find((k) => !game.missingFor(team, k).length && game.canAfford(team, BUILDINGS[k].cost));
+  if (!kind) return false;
+  p.reachT = t;
+  const tree = game.nearestNode(seat.x, seat.y, 'wood', 60);
+  if (!tree || game.unitsNear(tree.x, tree.y, 10).some((o) => o.hp > 0 && game.isEnemy(team, o.team) && game.powerOf(o) > 0)) return false;
+  const spot = findSpot(game, team, seat, kind, { x: tree.x, y: tree.y, rmin: 2, rmax: 6 });
+  return !!(spot && game.place(team, kind, spot[0], spot[1], idle.map((u) => u.id)));   // (every idle hand raises it)
 }

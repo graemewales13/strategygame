@@ -120,6 +120,7 @@ export class Renderer {
     this.clouds(ctx, t, z);
     if (ui?.placing) this.territory(ctx, g);
     this.aftermath(ctx, g, x0, y0, x1, y1, isSeen, isVis, z);   // what the fallen left on the field (T67), under everyone's feet
+    this.camps(ctx, g, x0, y0, x1, y1, isSeen, isVis, z, t);   // field camps (T83): tents and a fire ring, drawn in code until the painted camp arrives (ARTREQUIREMENTS priority 45)
 
     // everything that stands on the ground, back to front
     const items = [];
@@ -402,6 +403,26 @@ export class Renderer {
   // T67: where men fell in a filed battle the field keeps a broken spear, a dropped shield or (a king) his fallen banner, fading over
   // AFTERMATH.fade s at the end of AFTERMATH.field s. Fog: a battle of the player's shows wherever he has explored (his men saw it fall);
   // anyone else's only where he can see now. Painted pieces (ARTREQUIREMENTS priority 39) replace the drawn ones once delivered.
+  camps(ctx, g, x0, y0, x1, y1, isSeen, isVis, z, t) {
+    if (!g.camps?.length) return;
+    ctx.save();
+    for (const c of g.camps) {
+      if (c.x < x0 - 3 || c.x > x1 + 3 || c.y < y0 - 3 || c.y > y1 + 3 || !(c.team === PLAYER ? isSeen(c.x, c.y) : isVis(c.x, c.y))) continue;   // (a rival's camp only where your eyes are)
+      const [sx, sy] = this.toScreen(c.x, c.y), col = HOUSES[c.team]?.primary || '#8a7a5a', k = Math.max(0.25, c.built);
+      ctx.fillStyle = 'rgba(46,32,20,0.25)'; ctx.beginPath(); ctx.ellipse(sx, sy, 50 * z, 22 * z, 0, 0, 7); ctx.fill();   // trodden ground
+      ctx.fillStyle = '#3a3026'; for (let i = 0; i < 7; i++) { const a = (i / 7) * 6.283; ctx.beginPath(); ctx.ellipse(sx + Math.cos(a) * 5 * z, sy + Math.sin(a) * 2.5 * z, 1.6 * z, 1 * z, 0, 0, 7); ctx.fill(); }   // the fire ring's stones
+      if (c.built >= 1) { const a = 0.55 + Math.sin(t * 9 + c.id) * 0.15, gr = 9 * z, g2 = ctx.createRadialGradient(sx, sy - 2 * z, 0, sx, sy - 2 * z, gr); g2.addColorStop(0, `rgba(255,170,60,${a})`); g2.addColorStop(1, 'rgba(255,110,30,0)'); ctx.fillStyle = g2; ctx.fillRect(sx - gr, sy - 2 * z - gr, gr * 2, gr * 2); }
+      for (const [dx, dy] of [[-32, -12], [30, -14], [-4, 16]]) {   // three ridge tents of undyed canvas round the fire, a pennant of the house on the first
+        const tx = sx + dx * z, ty = sy + dy * z, w = 18 * z, h = 24 * z * k;
+        ctx.fillStyle = '#cbbd9c'; ctx.strokeStyle = '#4a3b28'; ctx.lineWidth = Math.max(1, 1.1 * z);
+        ctx.beginPath(); ctx.moveTo(tx - w, ty); ctx.lineTo(tx, ty - h); ctx.lineTo(tx + w, ty); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#9d8f70'; ctx.beginPath(); ctx.moveTo(tx, ty - h); ctx.lineTo(tx + w, ty); ctx.lineTo(tx + w * 0.35, ty); ctx.closePath(); ctx.fill();   // the shaded flank
+        ctx.fillStyle = '#2b2118'; ctx.beginPath(); ctx.moveTo(tx - 4 * z, ty); ctx.lineTo(tx, ty - h * 0.45); ctx.lineTo(tx + 4 * z, ty); ctx.closePath(); ctx.fill();   // the door flap
+        if (dx < 0 && dy < 0 && c.built >= 1) { ctx.strokeStyle = '#4a3420'; ctx.beginPath(); ctx.moveTo(tx, ty - h); ctx.lineTo(tx, ty - h - 12 * z); ctx.stroke(); ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(tx, ty - h - 12 * z); ctx.lineTo(tx + 10 * z, ty - h - 9 * z); ctx.lineTo(tx, ty - h - 6 * z); ctx.closePath(); ctx.fill(); }
+      }
+    }
+    ctx.restore();
+  }
   aftermath(ctx, g, x0, y0, x1, y1, isSeen, isVis, z) {
     const list = battleLitter(g, PLAYER); if (!list.length) return;
     ctx.save();

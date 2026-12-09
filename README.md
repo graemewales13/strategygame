@@ -229,6 +229,8 @@ The year turns **spring, summer, autumn, winter**, 150 s each, from spring at th
 
 **Winter in the field.** In winter a soldier, recruit, scout or king out in the open more than 18 tiles from every finished building and village of his house feels the **cold**: he loses 0.4% of his full health a second (x1.2 on the steppe, x1.3 in the highlands, x1.6 in the Winter lands, none in the desert), down to 40% and never further; his card says so (Cold). Inside a building, near your lands or in a hired company's own tents nobody feels it, and spring ends it. Rivals read the year too: from the last minute of autumn to the end of winter a house opens a war only if it is twice as strong ("winter is no time to march"), and a war dragged into winter tires a house, a hungry winter more so.
 
+**Field camps** (T83). Select three or more soldiers standing together out in the field and press **Make camp** (40 timber): tents rise where they stand over 8 s while one of them stays. A finished camp shelters every soldier of your house within 6 tiles from the cold and mends an idle man 0.5 health a second once 6 s clear of a fight (with or without Medicine). It is struck when none of your men has stood by it for 30 s, and burnt by a foe at war with you who finds it empty. At most 3 a house, 10 tiles apart, never within 12 tiles of your own buildings and villages (it is shelter for the field, not a building lot: no footprint, no population, no influence). The card of a man in camp says so (Camp). Rivals make camp in winter when three or more of a host stand in the cold together.
+
 ## Rules in one page
 
 The point of the game is to expand and rule, so **nothing stops you building as far as you can scout**. What distance and company change is how a place *works*:

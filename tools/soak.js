@@ -48,6 +48,7 @@ for (const seed of seeds) {
       () => ({ type: 'company', buildingId: (bl.length ? pick(bl) : anyB()).id, company: pick([...MERC.order, 'nonsense']) }),   // (mercenaries, T78)
       () => ({ type: 'payoff', company: pick([...MERC.order, 'nonsense']) }),   // (pay off your company, T-159)
       () => ({ type: 'buycompany', company: pick([...MERC.order, 'nonsense']) }),   // (buy a foe's company over, T79)
+      () => ({ type: 'camp', ids: ids() }),   // (field camps, T83)
       () => ({ type: 'levy', buildingId: (bl.length ? pick(bl) : anyB()).id, villageId: anyV().id }),
       () => ({ type: 'leave', buildingId: (bl.length ? pick(bl) : anyB()).id }),
       () => ({ type: 'enter', ids: ids(), targetId: Math.random() < 0.5 ? anyB().id : anyV().id }),

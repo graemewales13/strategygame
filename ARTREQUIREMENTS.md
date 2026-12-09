@@ -14,6 +14,8 @@ Written 2026-10-08 for the `grok` branch. Updated 2026-10-11: priorities 1 to 4 
 
 **Checked 2026-12-03: no drop since 2026-10-19 (no Grok commits since 2026-11-23; nothing new under `assets/` or `assets/art-drop/`). Today's winter in the field (T81 slice 2) adds one new thing to paint, **priority 44**, a frost mark (an iron helmet rimed with frost and icicles) at the head of the *Cold* row on the card of a man worn down by winter far from home; until delivered the row carries a ❄ glyph, asked as `uiArt('orders', 'cold')` so it appears the moment it is delivered. No new character, unit or building. Priorities 19-44 open; the most wanted remain the walk cycles for the armed soldiers (priority 19), then the marks 28-38 and 40-44 that stand in as glyphs or text, and the aftermath (39).**
 
+**Checked 2026-12-09: no drop since 2026-10-19 (no Grok commits since 2026-11-23; nothing new under `assets/` or `assets/art-drop/`). Today's field camps (T83 slice 1) add one new set to paint, **priority 45**: a field camp per people (a few tents round a fire ring, two states, standing and raising, 16 in all) and a *Make camp* order icon (shared). Until delivered the camp is drawn in code (`render.js` `camps`: three undyed ridge tents round a ring of stones and a fire, a pennant in the house colour) and the button and the card's *Camp* row carry a ⛺ glyph, asked as `uiArt('orders', 'camp')`. No new character or unit. Priorities 19-45 open; the most wanted remain the walk cycles for the armed soldiers (priority 19), then the camp (45, it stands on the field), the marks 28-38 and 40-44, and the aftermath (39).**
+
 
 **Checked 2026-11-24: no drop since 2026-10-19 (no Grok commits since; nothing new under `assets/`). Today's great works (T12) add one new set to paint, **priority 41**, three crown-work icons (a great hall, a great temple, a curtain wall), each serving as the keep's command-card button and, small, as a mark at the keep's foot on the field (drawn in code as three small dark discs with a gold hall gable, a cream flame and grey crenels; the buttons show 🏛 🕯 🧱; not probed). A keep with a Curtain Wall also gets a stone ring on its footprint, drawn in code (no painting needed). No new character, unit or building sprite. Priorities 19-41 open; the most wanted remain the walk cycles for the armed soldiers (priority 19), then the marks 28-38, 40 and 41 that stand in as glyphs and the aftermath (39).**
 
@@ -70,6 +72,7 @@ Earlier, **checked 2026-11-17: no drop since 2026-10-19 (no Grok commits; nothin
 | 37 | **The mercenary mark**: a small coin purse for the hired companies (T78): the tavern's *Mercenary companies* buttons, a hired man's *Company* row, a rival's *Mercenaries* Council line, the *Buy the X* buttons (T79, a foe's Council card and his company men's cards), and at a hired man's feet on the field | shared | `assets/shared/ui/orders/merc.png`, `assets/shared/ui/marks/merc.png` | 1 | priority 42 — **open**, requested 2026-11-26 |
 | 38 | **Season marks**: four small marks for the season strip beside the clock (T07): spring, summer, autumn, winter | shared | `assets/shared/ui/marks/season_spring.png`, `season_summer.png`, `season_autumn.png`, `season_winter.png` | 4 | priority 43 — **open**, requested 2026-11-28 |
 | 39 | **The frost mark**: a small mark at the head of the *Cold* row on the card of a soldier, scout or king worn down by winter far from his house's lands (T81) | shared | `assets/shared/ui/orders/cold.png` (and a copy at `assets/shared/ui/marks/cold.png`) | 1 | priority 44 — **open**, requested 2026-12-03 |
+| 40 | **Field camps and the Make camp icon**: a few tents round a fire ring, raised by a band of soldiers in the field to keep out winter's cold (T83), per people in two states, and the order icon on a soldier's card | per people (camp), shared (icon) | `assets/factions/<people>/buildings/camp.png`, `camp_build.png`; `assets/shared/ui/orders/camp.png` | 17 | priority 45 — **open**, requested 2026-12-09 |
 
 Paths are under `assets/factions/<people>/`, with `<people>` one of `egyptians`, `romans`, `scottish`, `british`, `mongols`, `vikings`, `byzantines`, `persians`. Dress for every people and tier is in **How each people really looked** in the character guide.
 
@@ -129,6 +132,7 @@ Paths are under `assets/factions/<people>/`, with `<people>` one of `egyptians`,
 | 42 | **Mercenary mark** (1, shared) | **Requested** 2026-11-26 (T78). A finished tavern offers three mercenary companies (Free Lances, Marcher Bows, Black Band), hired whole for coin; the buttons, a hired man's *Company* row and a rival's Council line show 💰 until delivered, and on the field each hired man carries a small gold disc with a dark tie at his feet, drawn in code (`unit()` in `js/render.js`). Since 2026-11-29 the same mark heads the *Buy the X* buttons (T79: buying a foe's company over at war; `buyRow()` in `js/ui.js` asks `uiArt('orders', 'merc')`). Not probed until `'merc'` is added to `UI_KEYS.orders` (buttons) and `UI_KEYS.marks` (field) in `js/art.js`. The companies wear the paying house's soldier sprites: no new figure. |
 | 43 | **Season marks** (4, shared) | **Requested** 2026-11-28 (T07). The year turns spring, summer, autumn, winter (150 s each); a strip beside the clock names the season and the time to the next, its tip what winter will eat. Until delivered the strip is text only, coloured per season (`#season.spring` etc. in `style.css`), red with *hungry* when a bare stockpile meets winter; not probed until `'season_spring'`, `'season_summer'`, `'season_autumn'`, `'season_winter'` are added to `UI_KEYS.marks` in `js/art.js`. Nothing new on the field. |
 | 44 | **Frost mark** (1, shared) | **Requested** 2026-12-03 (T81). In winter a soldier, recruit, scout or king more than 18 tiles from every building and village of his house loses health to the cold, down to 40%; his card shows a *Cold* row with a ❄ glyph until delivered (`coldLine()` in `js/ui.js` already asks `uiArt('orders', 'cold')`). Nothing new on the field. |
+| 45 | **Field camp** (8 peoples x 2 states) and **Make camp icon** (1, shared) | **Requested** 2026-12-09 (T83). A band of three or more soldiers makes camp in the field (40 timber); the tents shelter the house's soldiers within 6 tiles from winter's cold and mend the idle. Until delivered `render.js` `camps()` draws three undyed ridge tents round a fire ring with a pennant in the house colour (the tents low while raising), and the Make camp button and the card's *Camp* row show the ⛺ glyph; not probed until `'camp'` is added to `UI_KEYS.orders` and a `CAMP_PAINTED` list in `js/art.js` |
 | — | Laptop screens (T34, 2026-11-23): letters folded to one line each, a serf's card that fits the HUD at 1366x768 | **No painting needed.** The folded letters are text rows in the house's colour; the serf's new Stop button in the jobs row reuses the painted Stop order icon (priority 14) at 16 px, the ■ glyph only if it fails to load |
 | — | Coalitions (T62, 2026-11-10): rivals ally against a house far stronger than both; the Council's *Allied with* row gives each alliance's reason and a line under the treaty buttons the goodwill an alliance with you needs | **No painting needed.** Text on the existing Council card and one quiet line of news; the war-and-peace reading's new tie (*we both fear X*) is text too. A coalition banner mark may be requested later with T66 (coalition wars) |
 | — | Idle serf count and chime (T52, 2026-10-31): a red count on the Idle button and a chime when a serf runs out of work | **No painting needed.** The count is the same CSS badge as Prod's (red disc, brass rim); the chime is synthesised in `js/audio.js`. |
@@ -545,6 +549,39 @@ FROST MARK, a plain iron nasal helmet lying on a small drift of snow, its rim wh
 ```
 
 Deliver: `assets/shared/ui/orders/cold.png` and the same under `assets/shared/ui/marks/cold.png` (a copy is fine). Wiring (Claude, on delivery): key it (`tools/chromakey.py`, `tools/defringe.py`), run `tools/art-lint.py`, add `'cold'` to `UI_KEYS.orders` (and `UI_KEYS.marks`) in `js/art.js`; `coldLine()` in `js/ui.js` already asks `uiImg('orders', 'cold', '❄', 'tico')`. Check at 1366x768 that the row still fits the card and the mark never reads as pink.
+
+## Priority 45: field camps and the Make camp icon (17, new 2026-12-09)
+
+Field camps (T83, like Total War's encamp stance and Bannerlord's and Manor Lords' camps): a band of three or more soldiers out in the field may make camp where it stands. The camp keeps the house's soldiers within 6 tiles from winter's cold (T81) and mends the idle; it is struck when its men march off and burnt by a foe who finds it empty. It is **not a building**: it has no footprint and stands on open ground among the men, so paint it low and loose, like a ground object that people walk round, never a walled enclosure. Drawn about 64-72 px wide at normal zoom (2x2 tiles' width), centred on the fire. Two states: `camp` (standing: three or four tents, the fire lit, a few packs and a spear stack) and `camp_build` (raising: one tent up, the others still bundles of canvas and poles on the ground, no fire yet). The tents are of the people's own making, the cloth **mostly undyed**; one small pennant on a pole is **neutral pale cloth** that the game dyes in the house colour (gap 5). No people in the picture (the soldiers stand round it in the game).
+
+| People | Camp details to paste |
+|---|---|
+| Egyptians | low linen awnings on palm-wood poles, reed mats, water jars, a cooking fire in a ring of mudbrick |
+| Romans | rows of square leather contubernium tents (papilio), a stack of pila and curved scuta, a turf-ringed hearth |
+| Scottish | low ridge tents of brown wool over hazel poles, heather bedding, a peat fire in a ring of fieldstones |
+| British | ridge tents of undyed canvas with guy ropes, a spear stack, a cauldron on a tripod over the fire |
+| Mongols | two small travelling gers of grey felt, saddles and bow cases on the ground, a dung fire in a stone ring |
+| Vikings | A-frame tents of striped wool over carved poles, round shields leaning on a sea chest, a long fire pit |
+| Byzantines | round pavilion tents of pale linen with a red border, a rack of kontaria, a bronze brazier |
+| Persians | a domed pavilion of patterned felt with a carpet before the door, wicker shields, a fire in a copper basin |
+
+```text
+{PEOPLE} FIELD CAMP, {STATE}: {CAMP DETAILS FROM THE TABLE}, three or four tents round a small campfire on open trampled grass, a few packs and a spear stack, one small pennant on a pole in pale undyed cloth. Hand-painted in the same style as the board's buildings and ore deposits: three-quarter top-down view, warm low sun from the upper left, soft contact shadow painted in, muted natural colours. No walls, no palisade, no people, no text or letters. Transparent background (or flat #FF00FF), 4 px margin, 512x400 (shown about 70 px wide).
+```
+
+`{STATE}`: "standing: the tents pitched, the fire lit, smoke rising thinly" for `camp`; "being raised: one tent up, the rest still bundles of canvas and poles on the ground, the fire laid but not lit" for `camp_build`.
+
+The order icon, in the same set as the order icons (priority 14, 20-23, 25-26, 30): **Goods icon** template, neutral colours, subject weighted to the lower left with the top-right eighth empty (gap 6), one bold silhouette (gap 9):
+
+| Key | Size | Subject to paint |
+|---|---|---|
+| `camp` | 64x64 | a single ridge tent of undyed canvas with its door flap open and a small campfire before it, seen three-quarter from the upper left |
+
+```text
+MAKE CAMP ORDER ICON, a single small ridge tent of undyed canvas on two poles with its door flap tied open, a small campfire with three logs before it, painted in the same style as the order icons (feast, bell, repeat, war cry): soft painted cloth and wood, light from the upper left, soft shadow, subject weighted to the lower left with the top-right corner empty. Neutral colours only (no faction colour, no emblem), no text or letters, no people. Flat #FF00FF background, 4 px margin, 256x256 (shown at 15-32 px).
+```
+
+Deliver: `assets/factions/<people>/buildings/camp.png` and `camp_build.png` for all eight peoples, and `assets/shared/ui/orders/camp.png`. Wiring (Claude, on delivery): key them (`tools/chromakey.py`, `tools/defringe.py`), run `tools/art-lint.py`; add `'camp'` to `UI_KEYS.orders` in `js/art.js` (the button and the *Camp* row already ask `uiArt('orders', 'camp')`), load the camp pictures per people and draw them in `camps()` in `js/render.js` centred on the camp at about 70 px wide (dyeing the pennant as the captain standard is dyed), keeping the drawn tents as the fallback. Check at zoom 1 and 2 that soldiers standing round it read in front of it and nothing shows pink.
 
 ## Gaps in the instruction set itself
 

@@ -485,6 +485,14 @@ export const NEED = { look: 5, max: 3, gap: 300, gain: 8, loss: 5, aiSpare: 100,
 // loses `field.hurt` of its full health times the climate's `chill` (none in a desert), never below `field.floor` of it (it weakens, never kills).
 // Rivals read the season too: from autumn's last `war.lead` seconds to the end of winter a house opening a war asks `war.damp` more of it
 // unless it is `war.strong` times as strong; at war, a winter adds `war.tire` to its wish for peace and a hungry winter `war.hungry`.
+// T83: field camps. A band of soldiers (at least `min` of them, the king counts) may make camp where it stands for `cost`: the tents rise over
+// `raise` seconds while one of the band stays within `r` tiles. A finished camp shelters every soldier of its house within `r` from winter's
+// cold (SEASON.field) and mends an idle one `heal` hp a second once `quiet` seconds clear of a fight. No pop, no influence, no rule over the
+// ground. It is struck when none of its house's fighters has stood within `r` for `keep` seconds, and burnt when a fighter of a house at war
+// with it stands within `burn` tiles while none of its own is within `r`. At most `max` camps a house, `gap` tiles apart, never within
+// `home` tiles of the house's own buildings and villages (it is shelter for the field, not a building lot). Rivals make camp in winter when
+// `ai` or more of a host stand in the cold together. A record, not a building: it has no footprint, blocks nobody and needs no serf.
+export const CAMP = { min: 3, cost: { wood: 40 }, raise: 8, r: 6, heal: 0.5, quiet: 6, keep: 30, burn: 2.5, max: 3, gap: 10, home: 12, ai: 3 };
 export const SEASON = {
   len: 150, warn: 45, aiStore: 1.2, aiLead: 60,
   field: { r: 18, hurt: 0.004, floor: 0.4 },

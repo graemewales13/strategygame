@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { HOUSES, MAP_W, MAP_SIZES } from '../js/config.js';
 import { Game } from '../js/game.js';
+import { makeCamps as aiMakeCamps, reachForWork } from '../js/ai.js';
 import { treasury, huntGoal, updateAI, findSpot, townBell, patrolBounds, exploreAbroad, holdFeast, feedVillages, answerNeeds, regroup, warCry as aiWarCry, noteFoes, answerMix } from '../js/ai.js';
 import { Renderer } from '../js/render.js';
 import { OBJECTIVES } from '../js/objectives.js';
@@ -3464,4 +3465,88 @@ test('a retreat to a keep on the board\'s edge stays on the board (T-157): a slo
   // the walk never turns NaN off the terrain grid
   const lost = g.addUnit('footman', PLAYER, 30, 30); lost.y = H + 0.4; lost.path = [[30.5, H - 1.5]]; lost.task = { type: 'move' }; g.follow(lost, 0.1);
   assert.ok(Number.isFinite(lost.y) && lost.y < H + 0.4, 'walks back onto the board');
+});
+test('field camps (T83): a band makes camp in the field; it rises, shelters from the cold, mends the idle, is struck when left and burnt by a foe; saved; rivals camp a cold host', () => {
+  const C = CONFIG.CAMP, S = CONFIG.SEASON, F = S.field, g = new Game({ seed: 8, houses: 3, ai: false, size: MAP_SIZES.small });
+  g.biome = 'temperate';
+  let spot = null;
+  for (let y = 8; y < g.H - 8 && !spot; y += 3) for (let x = 8; x < g.W - 8 && !spot; x += 3) {
+    if (g.homeOf(PLAYER).some((h) => Math.hypot(h.x - x, h.y - y) < F.r + 12)) continue;
+    if (g.players.some((p) => p.team !== PLAYER && g.homeOf(p.team).some((h) => Math.hypot(h.x - x, h.y - y) < 25))) continue;
+    if ([0, 1, 2, 3].every((i) => g.walk[(y) * g.W + x + i])) spot = [x + 0.5, y + 0.5];
+  }
+  assert.ok(spot, 'a spot far from every house');
+  const p = g.players[PLAYER]; p.wood = 500;
+  const two = [0, 1].map((i) => g.addUnit('footman', PLAYER, spot[0] + i, spot[1]));
+  assert.match(g.campWhy(PLAYER, two), /needs 3 fighters/);
+  const serf = g.addUnit('serf', PLAYER, spot[0], spot[1] + 1);
+  assert.match(g.campWhy(PLAYER, [serf]), /Only soldiers/);
+  const band = [...two, g.addUnit('bowman', PLAYER, spot[0] + 2, spot[1])];
+  const seat = g.seatOf(PLAYER), homeBand = [0, 1, 2].map((i) => g.addUnit('footman', PLAYER, seat.x + 4 + i, seat.y + 4));
+  assert.match(g.campWhy(PLAYER, homeBand), /Too near your own/);
+  p.wood = 10; assert.match(g.campWhy(PLAYER, band), /Not enough/); p.wood = 500;
+  assert.equal(g.campWhy(PLAYER, band), null);
+  // made by intent, paid for
+  assert.ok(g.applyIntent({ team: PLAYER, type: 'camp', ids: band.map((u) => u.id) }));
+  assert.equal(g.camps.length, 1); assert.equal(p.wood, 500 - C.cost.wood);
+  const c = g.camps[0]; assert.equal(c.team, PLAYER); assert.equal(c.built, 0);
+  assert.match(g.campWhy(PLAYER, band), new RegExp(`within ${C.gap} tiles`), 'one camp a spot');
+  // it rises while they stand by it, and shelters nobody until it stands
+  g.seasonT = 3 * S.len + 1.5; g.updateSeason(1); assert.ok(band[0].cold, 'cold while the tents rise');
+  for (let i = 0; i < C.raise * 10 + 2; i++) g.updateCamps(0.1);
+  assert.equal(c.built, 1);
+  g.seasonT = 3 * S.len + 3.5; const hp0 = band[0].hp; g.updateSeason(1);
+  assert.ok(!band[0].cold, 'sheltered in camp'); assert.equal(band[0].hp, hp0, 'no wear in camp');
+  assert.equal(g.campOf(band[0]), c);
+  // a soldier out of reach of it still freezes
+  const far = g.addUnit('footman', PLAYER, spot[0] + C.r + 3, spot[1]); g.seasonT = 3 * S.len + 4.5; g.updateSeason(1); assert.ok(far.cold);
+  // idle mend once quiet
+  band[1].hp = band[1].maxHp / 2; band[1].engagedT = null; band[1].task = { type: 'idle' };
+  g.updateCamps(1); assert.ok(Math.abs(band[1].hp - (band[1].maxHp / 2 + C.heal)) < 1e-9, 'mends in camp');
+  band[1].engagedT = g.time; const h2 = band[1].hp; g.updateCamps(1); assert.equal(band[1].hp, h2, 'not fresh from a fight');
+  // saved and restored with the game
+  const g2 = new Game({ seed: 8, houses: 3, ai: false, size: MAP_SIZES.small }).restore(JSON.parse(JSON.stringify(g.serialize())));
+  assert.equal(g2.camps.length, 1); assert.equal(g2.camps[0].built, 1); assert.equal(g2.nextCamp, g.nextCamp);
+  g2.reset({ seed: 3, houses: 3, ai: false }); assert.equal(g2.camps.length, 0, 'a new match has no camps');
+  // a foe burns it once it stands empty
+  const r = 1; g.setRelation(PLAYER, r, 'war');
+  for (const u of [...band, far]) { u.x = spot[0] + 30; u.y = spot[1]; g.ugMove(u); }
+  const foe = g.addUnit('footman', r, c.x + 1, c.y);
+  g.updateCamps(0.1); assert.equal(g.camps.length, 0, 'burnt');
+  assert.ok(g.letters !== undefined);
+  // struck when left alone
+  for (const u of band) { u.x = spot[0] + (band.indexOf(u)); u.y = spot[1]; g.ugMove(u); }
+  foe.hp = 0; g.cleanup(); band[1].engagedT = null;
+  assert.ok(g.makeCamp(PLAYER, band)); for (const u of band) { u.x += 30; g.ugMove(u); }
+  for (let i = 0; i < C.keep - 1; i++) g.updateCamps(1); assert.equal(g.camps.length, 1);
+  g.updateCamps(1.5); assert.equal(g.camps.length, 0, 'struck');
+  // rivals camp a cold host in winter
+  const rb = [0, 1, 2].map((i) => g.addUnit('footman', 2, spot[0] + i, spot[1] + 4));
+  g.players[2].wood = 300; g.seasonT = 3 * S.len + 6.5; g.updateSeason(1);
+  assert.ok(rb.every((u) => u.cold));
+  aiMakeCamps(g, 2); assert.equal(g.camps.filter((x) => x.team === 2).length, 1, 'a rival makes camp');
+  g.seasonT = S.len + 5; g.camps = []; aiMakeCamps(g, 2); assert.equal(g.camps.length, 0, 'not outside winter');
+  // the card and the button are wired
+  const uis = readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8');
+  assert.ok(uis.includes('this.campBtn(us)') && uis.includes('this.campLine(u)'));
+  const art = readFileSync(new URL('../ARTREQUIREMENTS.md', import.meta.url), 'utf8'); assert.ok(art.includes('Priority 45'), 'the camp art is requested');
+});
+test('a house whose ground is gathered bare reaches for timber (T-164): with nothing left to gather on its ground it raises a drop-off by the nearest stand off it, with every idle hand', () => {
+  const g = new Game({ seed: 8, houses: 3, ai: false, size: MAP_SIZES.small }), team = 1, p = g.players[team], seat = g.seatOf(team);
+  const serfs = g.units.filter((u) => u.team === team && u.kind === 'serf');
+  for (const u of serfs) u.task = { type: 'idle' };
+  p.wood = 400; p.gold = 200; p.food = 0;
+  assert.equal(reachForWork(g, team, p, seat, serfs, 100), false, 'work on its ground: nothing to do');
+  for (const n of g.resources) if (['wood', 'food', 'gold'].includes(CONFIG.NODE_RES[n.kind]) && g.ruled(team, n.x + 0.5, n.y + 0.5)) n.amount = 0;
+  assert.equal(g.nearestNode(seat.x, seat.y, 'wood', 1e9, team), null, 'its ground is bare');
+  const n0 = g.buildings.length;
+  assert.ok(reachForWork(g, team, p, seat, serfs, 100), 'reaches out');
+  const site = g.buildings[n0]; assert.ok(['mill', 'warehouse', 'market'].includes(site.kind) && site.built < 1 && site.team === team);
+  const tree = g.nearestNode(seat.x, seat.y, 'wood', 60);
+  assert.ok(Math.hypot(site.x - tree.x, site.y - tree.y) < 10, 'beside the nearest stand');
+  assert.ok(serfs.every((u) => u.task.type === 'build' && u.task.targetId === site.id), 'every idle hand raises it');
+  for (const u of serfs) u.task = { type: 'idle' };
+  assert.equal(reachForWork(g, team, p, seat, serfs, 110), false, 'once every 30 s, and not while a site rises');
+  site.built = 1; site.hp = site.maxHp; g.recomputeWalk();
+  assert.ok(g.nearestNode(seat.x, seat.y, 'wood', 1e9, team), 'the stand is now its ground');
 });

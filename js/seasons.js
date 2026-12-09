@@ -1,13 +1,13 @@
 // Auld World - the seasons' words (T07). The rules turn the year in game.js (updateSeason, seasonMul, winterRate, winterNeed); this
 // module only words it for the HUD's season strip and its tooltip. Pure: reads the game, touches nothing.
-import { PLAYER, SEASON } from './config.js';
+import { PLAYER, SEASON, CAMP } from './config.js';
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // winter's cold in the field (T81): who feels it, and how far it goes
 function cold(g) {
   const chill = g.climate().chill ?? 1; if (chill <= 0) return '';
   const F = SEASON.field, n = g.units.filter((u) => u.team === PLAYER && u.cold && u.hp > 0).length;
-  return `<br>In winter soldiers more than ${F.r} tiles from your buildings and villages wear down in the cold, to ${Math.round(F.floor * 100)}% of their health${n ? `: <span class='bad'>${n} of yours feel it now</span>` : ''}.`;
+  return `<br>In winter soldiers more than ${F.r} tiles from your buildings and villages wear down in the cold, to ${Math.round(F.floor * 100)}% of their health${n ? `: <span class='bad'>${n} of yours feel it now</span>` : ''}. Three or more together can make camp (${CAMP.cost.wood} timber) to keep it out.`;
 }
 // the season strip's words, shared by the HUD and the tests: label, a class for its colour and the tooltip
 export function seasonText(g, p) {

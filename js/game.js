@@ -9,7 +9,7 @@ import {
   INFLUENCE, LOYALTY_RATE, FREE_RATE, TOWN_RANGE, VILLAGE_SIZE, SUBMIT_LOYALTY, SPY_RATE, SPY_CATCH, SPY_INTEL, SPY_WATCH, RETREAT, SPY_COVER, REPAIR, DIFFICULTY, HANDICAP, LEVEL_KEYS, WAR_MIN,
   VILLAGE_KINDS, DEMOLISH, RANKS, RANK_BONUS, XP, KING, TEMPERS, SALLY, STANCES, STANCE, FORMATIONS, FORMATION, DEFEND_R, BUILD_GAP, RELATIONS, DEFAULT_RELATION, RES, MATS, ALL_GOODS, MINE_RATE, MINE_MAX_WORKERS, MINE_JOBS, SMELT, ARMS_STEEL, SCI_SILVER, SCIENCE, WARE_JOY, GOOD_LABEL,
   counterOf, UNIT_CLASS, ARMY_SEEN, NOT_ARMY, MINEABLE, CAMEL_CAP, ROUTE_STOPS, ROUTE, WAREHOUSE_CAP, WAREHOUSE_KEEP, WAREHOUSE_GOODS, MARKET_RADIUS, DISTRICT, LINKS, SHELF_CAP, SHELF_RESERVE, SPY_FEE, PROCESSED,
-  FOUND, COALITION, HOME_POP, INFLUENCE_HOME, DRAFT, SACK, GARRISON, VILLAGE_GARRISON, BUILDERS, DRILL, LEVY, TAVERN_ROSTER, TAVERN_REFRESH, WAYPOINTS, WANDERER_NAMES, TRAITS, ASK_DELAY, NEED, LEARNING, TECH, TECH_KEYS, TUTOR_FOE, MEDICINE, FORGE_RESERVE, GEAR, GEAR_KEYS, REFIT, CRAFT_QUEUE, FARLANDS, FARLAND_CHANCE, PERK, DEEDS, CAPTAIN, packWords, SIEGE, SIEGE_STORE, SITE_FRAGILE, BELL, KEEP_ARROWS, EXPLORE, TRAIN, unitPlural, FEAST, FEED, SIGNAL, WARCRY, routWords, BATTLE, BATTLE_CLASS, AFTERMATH, WAR_BOOK, CEDE, HEIR, HEIR_TRAITS, WORKS, MERC } from './config.js';
+  FOUND, COALITION, HOME_POP, INFLUENCE_HOME, DRAFT, SACK, GARRISON, VILLAGE_GARRISON, BUILDERS, DRILL, LEVY, TAVERN_ROSTER, TAVERN_REFRESH, WAYPOINTS, WANDERER_NAMES, TRAITS, ASK_DELAY, NEED, LEARNING, TECH, TECH_KEYS, TUTOR_FOE, MEDICINE, FORGE_RESERVE, GEAR, GEAR_KEYS, REFIT, CRAFT_QUEUE, FARLANDS, FARLAND_CHANCE, PERK, DEEDS, CAPTAIN, packWords, SIEGE, SIEGE_STORE, SITE_FRAGILE, BELL, KEEP_ARROWS, EXPLORE, TRAIN, unitPlural, FEAST, FEED, SIGNAL, WARCRY, routWords, BATTLE, BATTLE_CLASS, AFTERMATH, WAR_BOOK, CEDE, HEIR, HEIR_TRAITS, WORKS, MERC, CAMP } from './config.js';
 import { createMap } from './map.js';
 import { makeUnit, makeBuilding, makeVillage, distTo, dist } from './entities.js';
 import { updateAI, answerFlare } from './ai.js';
@@ -110,6 +110,7 @@ export class Game {
     this.battles = []; this.battleLog = []; this.nextBattle = 1; this._batT = 0; this._needT = 0; this._needN = 0;   // fights under way and battles filed (T63; panels only)
     this.warBook = {}; this.warsPast = [];   // every war under way, by pair, and the last wars ended (T71; panels only)
     this.coalitions = []; this.wrongs = {}; this.coalEnd = {}; this.nextCoalition = 0; this._coalT = 0;   // coalition wars and the wrongs they avenge (T66)
+    this.camps = []; this.nextCamp = 1;   // field camps in the open (T83): { id, team, x, y, t0, built, emptyT }
     this.walk = new Uint8Array(this.W * this.H);
     this.block = new Uint8Array(this.W * this.H);
 
@@ -699,6 +700,7 @@ export class Game {
       case 'feed': return this.feedVillage(team, it.villageId, it.amount) > 0;
       case 'flare': return this.flare(team, +it.x, +it.y);
       case 'warcry': return this.warCry(team);
+      case 'camp': return !!this.makeCamp(team, mine());
       case 'heir': return this.nameHeir(team, +it.index);
       case 'hire': return this.hire(team, it.buildingId, it.index);
       case 'company': return this.hireCompany(team, it.buildingId, it.company);
@@ -1122,8 +1124,70 @@ export class Game {
     for (const u of this.units) {
       if (u.hp <= 0 || u.inside || u.merc || u.team < 0 || chill <= 0 || !this.ranked(u)) { if (u.cold) u.cold = false; continue; }
       let h = homes.get(u.team); if (!h) homes.set(u.team, h = this.homeOf(u.team));
-      u.cold = !h.some((x) => Math.hypot(x.x - u.x, x.y - u.y) <= F.r + (x.size || 0) / 2);
+      u.cold = !h.some((x) => Math.hypot(x.x - u.x, x.y - u.y) <= F.r + (x.size || 0) / 2) && !this.campOf(u);   // (a finished camp of his house is shelter too: T83)
       if (u.cold && u.hp > u.maxHp * F.floor) u.hp = Math.max(u.maxHp * F.floor, u.hp - u.maxHp * F.hurt * chill);
+    }
+  }
+
+  // ---- T83: field camps (CAMP). A record in this.camps, not a building: no footprint, no pop, no influence, no serf.
+  campFighter(u, team) { return u.hp > 0 && u.team === team && !u.inside && this.ranked(u); }
+  // the finished camp of his house that shelters a man where he stands (null: none)
+  campOf(u) { if (u.team < 0 || u.inside) return null; for (const c of this.camps) if (c.team === u.team && c.built >= 1 && Math.hypot(c.x - u.x, c.y - u.y) <= CAMP.r) return c; return null; }
+  campsOf(team) { return this.camps.filter((c) => c.team === team); }
+  // why these men cannot make camp here (null: they can), and where it would stand
+  campSpot(units) {
+    const band = units.filter((u) => this.ranked(u) && u.hp > 0 && !u.inside);
+    if (!band.length) return null;
+    const cx = band.reduce((n, u) => n + u.x, 0) / band.length, cy = band.reduce((n, u) => n + u.y, 0) / band.length;
+    const lead = band.reduce((a, u) => (Math.hypot(u.x - cx, u.y - cy) < Math.hypot(a.x - cx, a.y - cy) ? u : a));   // the man nearest the band's middle: the camp rises at his feet, on ground he stands on
+    return { band, x: lead.x, y: lead.y };
+  }
+  campWhy(team, units) {
+    const sp = this.campSpot(units);
+    if (!sp) return 'Only soldiers, scouts and the king make camp.';
+    const near = sp.band.filter((u) => Math.hypot(u.x - sp.x, u.y - sp.y) <= CAMP.r);
+    if (near.length < CAMP.min) return `A camp needs ${CAMP.min} fighters standing together (within ${CAMP.r} tiles); ${near.length === 1 ? 'one stands' : `${near.length} stand`} there.`;
+    if (near.some((u) => u.engagedT != null && this.time - u.engagedT < CAMP.quiet)) return 'Not in the middle of a fight.';
+    const mine = this.campsOf(team);
+    if (mine.length >= CAMP.max) return `A house keeps at most ${CAMP.max} camps: strike one first (march its men away).`;
+    if (mine.some((c) => Math.hypot(c.x - sp.x, c.y - sp.y) < CAMP.gap)) return `Another of your camps stands within ${CAMP.gap} tiles.`;
+    if (this.homeOf(team).some((x) => Math.hypot(x.x - sp.x, x.y - sp.y) <= CAMP.home + (x.size || 0) / 2)) return `Too near your own buildings and villages (within ${CAMP.home} tiles): a camp is for the field.`;
+    if (!this.canAfford(team, CAMP.cost)) return this.shortfall(team, CAMP.cost);
+    return null;
+  }
+  makeCamp(team, units) {
+    const why = this.campWhy(team, units);
+    if (why) { if (team === PLAYER) this.log(team, why, 'warn'); return null; }
+    const sp = this.campSpot(units);
+    this.pay(team, CAMP.cost);
+    const c = { id: this.nextCamp++, team, x: +sp.x.toFixed(2), y: +sp.y.toFixed(2), t0: this.time, built: 0, emptyT: 0 };
+    this.camps.push(c);
+    if (team === PLAYER) this.log(team, `Your men make camp: the tents rise in ${CAMP.raise} s while one of them stays. A camp shelters your soldiers within ${CAMP.r} tiles from the cold and mends the idle.`, 'good');
+    return c;
+  }
+  updateCamps(dt) {
+    if (!this.camps.length) return;
+    for (const c of this.camps) {
+      let own = 0, foe = false;
+      for (const u of this.unitsNear(c.x, c.y, CAMP.r + 1)) {
+        if (u.hp <= 0 || u.inside || !this.ranked(u)) continue;
+        const d = Math.hypot(u.x - c.x, u.y - c.y);
+        if (u.team === c.team && d <= CAMP.r) own++;
+        else if (d <= CAMP.burn && this.isEnemy(c.team, u.team)) foe = u.team;
+      }
+      if (own === 0 && foe !== false) { c.gone = 'burnt'; c.by = foe; continue; }
+      if (own === 0) { if ((c.emptyT += dt) >= CAMP.keep) c.gone = 'struck'; continue; }
+      c.emptyT = 0;
+      if (c.built < 1) c.built = Math.min(1, c.built + dt / CAMP.raise);
+    }
+    for (const c of this.camps) if (c.gone) {
+      if (c.team === PLAYER) this.log(PLAYER, c.gone === 'burnt' ? `${this.players[c.by]?.name || 'A foe'} burnt one of your camps: none of your men stood by it.` : `A camp of yours was struck: none of your men had stood by it for ${CAMP.keep} s.`, c.gone === 'burnt' ? 'bad' : 'info');
+      else if (c.gone === 'burnt' && c.by === PLAYER) this.log(PLAYER, `Your men burnt a camp of ${this.players[c.team]?.name || 'a foe'}.`, 'good');
+    }
+    this.camps = this.camps.filter((c) => !c.gone);
+    for (const u of this.units) {   // the idle mend in a finished camp (with or without Medicine)
+      if (u.hp <= 0 || u.hp >= u.maxHp || u.inside || u.task.type !== 'idle' || !this.ranked(u) || this.time - (u.engagedT ?? -1e9) <= CAMP.quiet) continue;
+      if (this.campOf(u)) u.hp = Math.min(u.maxHp, u.hp + CAMP.heal * dt);
     }
   }
 
@@ -3506,7 +3570,7 @@ export class Game {
     this.updateWanderers(dt);
     this.updateSally(dt);
     this.updateUnits(dt); this.updateGear(dt); this.separate(dt); this.autoCamels(dt);
-    this.updateProjectiles(dt); this.updateBattles(dt); this.updateNeeds(dt); this.updateWorks(dt); this.updateMercs();
+    this.updateProjectiles(dt); this.updateBattles(dt); this.updateNeeds(dt); this.updateWorks(dt); this.updateMercs(); this.updateCamps(dt);
     if (this.aiOn) updateAI(this, dt);
     this.cleanup();
     this.checkEnd(dt);
@@ -4555,7 +4619,7 @@ export class Game {
       players: clean(this.players), known: this.known, offers: clean(this.offers), opinion: this.opinion, whyOp: this.whyOp, letters: clean(this.letters), cool: this.cool, nextLetter: this.nextLetter, snub: this.snub, rel: this.rel, relSince: this.relSince,
       alertT: this.alertT, winHold: this.winHold, richHold: this.richHold, named: this.named.map((x) => (x ? [...x] : [])),
       resAmt: this.resources.map((r) => r.amount), resCov: this.resources.filter((r) => r.covered).map((r) => r.id), seen: this.seen.map(rle), vis: this.vis.map(rle), mem: this.mem, vmem: this.vmem, amem: this.amem, battles: this.battles, battleLog: this.battleLog, nextBattle: this.nextBattle, warBook: this.warBook, warsPast: this.warsPast,
-      coalitions: this.coalitions, wrongs: this.wrongs, coalEnd: this.coalEnd, nextCoalition: this.nextCoalition,
+      coalitions: this.coalitions, wrongs: this.wrongs, coalEnd: this.coalEnd, nextCoalition: this.nextCoalition, camps: this.camps, nextCamp: this.nextCamp,
       timers: clean({ visT: this.visT, _opT: this._opT, _crewT: this._crewT, _crewV: this._crewV, _refitT: this._refitT, _sallyT: this._sallyT, _inflT: this._inflT, _infl: this._infl, _stance: this._stance || {}, _batT: this._batT, _coalT: this._coalT, _needT: this._needT, _needN: this._needN, _mercSeenT: this._mercSeenT }),   // (the houses' cached readings of each other: a load re-reading them early played on differently, T-055)
     };
   }
@@ -4589,6 +4653,7 @@ export class Game {
     this.warBook = d.warBook || {}; this.warsPast = d.warsPast || [];   // (an older save: its wars under way get a record from now, T71)
     if (!d.warBook) for (let a = 0; a < this.players.length; a++) for (let b = a + 1; b < this.players.length; b++) if (this.rel[a][b] === 'war') this.warBook[this.warKey(a, b)] = { a, b, by: a, t0: this.relSince[a][b] || 0, bat: [], vil: {}, kings: {} };
     this.coalitions = d.coalitions || []; this.wrongs = d.wrongs || {}; this.coalEnd = d.coalEnd || {}; this.nextCoalition = d.nextCoalition || 0; this._coalT ??= 0;   // (an older save: no coalitions yet, T66)
+    this.camps = d.camps || []; this.nextCamp = d.nextCamp || 1;   // (an older save: no camps, T83)
     if (d.vmem) this.vmem = this.vmem.map((m, i) => d.vmem[i] || {});
     else if (this.fogOn) for (const v of this.villages) if (this.wasSeen(PLAYER, v.x, v.y)) this.vmem[PLAYER][v.id] = this.villageNote(v);   // an older save: as it is
     if (this.tutorial && !this.tutorial.done && this.tutorial.foe == null && this.rel[PLAYER].every((r, i) => i === PLAYER || r !== 'war')) this.tutorFoe();   // a tutorial saved before the war lessons (T57) gets its weak rival
