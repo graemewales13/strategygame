@@ -3399,6 +3399,48 @@ test('seasons (T07): the year turns from spring, farms follow the season, winter
   for (const w of [`${S.len} s each`, `${Math.round(S.autumn.farm * 100)}% at the autumn harvest`, `eats ${S.winter.eat} grain a second`, `${S.climate.winter.eat} in the Winter lands`, `${S.warn} s before winter`, `${Math.round(S.hungry.work * 100)}%`, `${S.hungry.loyalty} loyalty a second`, `${S.winter.village} times`]) assert.ok(sec.includes(w), `README Seasons says ${w}`);
   assert.match(CONFIG.BUILDINGS.farm.info, /autumn harvest, none in winter/);
 });
+test('spring floods (T81): from year 2 the fords close for the climate\'s first seconds of spring; whoever stands on one wades to a bank, whoever meant to cross halts; saved, reset, warned, worded', () => {
+  const S = CONFIG.SEASON, g = new Game({ seed: 1, houses: 3, ai: false, size: MAP_SIZES.small }), Y = S.len * S.order.length;
+  g.biome = 'temperate'; const L = g.floodLen(); assert.equal(L, S.climate.temperate.flood);
+  const { W, terrain, walk } = g, fords = []; for (let i = 0; i < terrain.length; i++) if (terrain[i] === CONFIG.T_FORD) fords.push(i);
+  assert.ok(fords.length && g.hasFords(), 'seed 1 has fords');
+  const f = fords.find((i) => walk[i]); assert.ok(f != null, 'a ford is walkable in summer');
+  assert.equal(g.floodOn(5), false, 'no flood in the first spring: the opening is never cut');
+  assert.equal(g.floodOn(Y + 1), true); assert.equal(g.floodOn(Y + L + 1), false); assert.equal(g.floodOn(Y + S.len + 1), false);
+  assert.equal(g.floodIn(), Y); g.seasonT = Y + L + 5; assert.equal(g.floodIn(), 2 * Y - g.seasonT);
+  // the thaw is warned in winter's last SEASON.flood.warn seconds
+  g.seasonT = Y - S.flood.warn - 0.5; g.updateSeason(1);
+  assert.ok(g.events.some((m) => /^The thaw comes/.test(m.text)), 'the thaw is warned');
+  const fx = f % W, fy = (f / W) | 0, on = g.addUnit('footman', PLAYER, fx + 0.5, fy + 0.5);
+  on.pathGoal = [fx + 6.5, fy + 0.5]; on.path = [[fx + 6.5, fy + 0.5]];
+  const by = g.addUnit('footman', PLAYER, fx + 0.5, fy + 0.5); by.x = fx + 0.5; by.y = fy + 0.5;
+  // (the second man is placed off the river with a planned way over the ford)
+  const land = g.nearestWalkable(fx, fy, 12); const dry = (() => { for (let r = 1; r < 12; r++) for (let y = fy - r; y <= fy + r; y++) for (let x = fx - r; x <= fx + r; x++) { const i = y * W + x; if (x >= 0 && y >= 0 && x < W && y < g.H && walk[i] && terrain[i] !== CONFIG.T_FORD) return [x, y]; } })();
+  assert.ok(land && dry); by.x = dry[0] + 0.5; by.y = dry[1] + 0.5; by.path = [[dry[0] + 0.5, dry[1] + 0.5], [fx + 0.5, fy + 0.5], [fx + 5.5, fy + 0.5]]; by.task = { type: 'move', x: fx + 5.5, y: fy + 0.5 };
+  g.seasonT = Y - 0.5; g.updateSeason(1);
+  assert.equal(g.fordShut, true); assert.equal(g.seasonKey(), 'spring'); assert.equal(g.seasonYear(), 2);
+  assert.ok(fords.every((i) => !walk[i]), 'every ford is water while the flood lasts');
+  assert.notEqual(terrain[Math.floor(on.y) * W + Math.floor(on.x)], CONFIG.T_FORD, 'the man on the ford waded to a bank');
+  assert.ok(walk[Math.floor(on.y) * W + Math.floor(on.x)], 'onto walkable ground'); assert.deepEqual(on.path, []);
+  assert.equal(by.path.length, 1, 'the man meaning to cross halts before the ford');
+  assert.ok(g.events.some((m) => /^Spring floods: the river is over the fords for 60 s/.test(m.text) && /2 of yours halt/.test(m.text)));
+  assert.ok(g.findPath(fx, fy, fx, fy) === null || !walk[f], 'a flooded ford is no goal one can stand on');
+  assert.match(seasonText(g, g.players[PLAYER]).tip, /fords are flooded/);
+  { const w = { id: g.nid(), from: -1, to: -1, n: 1, team: -1, x: dry[0] + 0.5, y: dry[1] + 0.5, path: [[fx + 0.5, fy + 0.5], [fx + 5.5, fy + 0.5]], face: 1 }; g.wanderers.push(w);
+    g.updateWanderers(1); assert.deepEqual([w.x, w.y, w.path.length], [dry[0] + 0.5, dry[1] + 0.5, 2], 'folk on the road wait at the bank'); g.wanderers = g.wanderers.filter((o) => o !== w); }
+  // saved: a load lays the fords as water again from the saved clock
+  const hs = new Game({ seed: 1, houses: 3, ai: false, size: MAP_SIZES.small }); hs.restore(JSON.parse(JSON.stringify(g.serialize())));
+  assert.equal(hs.fordShut, true); assert.ok(fords.every((i) => !hs.walk[i]));
+  // the waters fall
+  g.seasonT = Y + L - 0.5; g.updateSeason(1);
+  assert.equal(g.fordShut, false); assert.ok(walk[f], 'the ford opens again'); assert.ok(g.events.some((m) => /^The spring waters fall/.test(m.text)));
+  // climates: a desert flood is short, the north's long
+  g.biome = 'desert'; assert.equal(g.floodLen(), S.climate.desert.flood); g.biome = 'winter'; assert.equal(g.floodLen(), S.climate.winter.flood);
+  // reset: a new match starts dry
+  hs.reset({ seed: 1, houses: 3, ai: false, size: MAP_SIZES.small }); assert.equal(hs.fordShut, false); assert.ok(hs.walk[f]);
+  // the tutorial's year waits: no flood
+  const t = new Game({ seed: 1, houses: 3, ai: false, tutorial: true }); t.seasonT = Y + 1; assert.equal(t.floodOn(), false);
+});
 test('winter in the field (T81): a host far from home wears down to the floor, home, inside or hired it does not; rivals read the season for war and peace', () => {
   const S = CONFIG.SEASON, F = S.field, g = new Game({ seed: 8, houses: 3, ai: false, size: MAP_SIZES.small });
   g.biome = 'temperate';

@@ -51,6 +51,15 @@ const { chromium } = require('playwright');
     return { camps: g.camps.length, wood: g.players[0].wood, cold: u.cold, row: row ? row.textContent : null }; });
   ok.push(['the camp is made, paid for, and shelters him: no Cold, a Camp row', camp.camps === 1 && Math.floor(camp.wood) <= 261 && !camp.cold && /Sheltered in camp/.test(camp.row || ''), JSON.stringify(camp)]);
   if (process.argv[2]) await p.screenshot({ path: process.argv[2] });
+  // spring floods (T81): the year moved to the thaw of year 2; the strip says floods and fits, its tip how long; a ford is drawn flooded (argv[3]: a shot of it)
+  const ford = await p.evaluate(() => { const { game: g, renderer } = window.__seven; let f = -1; for (let i = 0; i < g.terrain.length; i++) if (g.terrain[i] === 3) { f = i; break; }
+    g.seasonT = 4 * 150 - 0.3; g.players[0].food = 500; if (f < 0) return null; const x = f % g.W, y = (f / g.W) | 0; g.seen[0].fill(1); renderer.cam.zoom = 1.6; renderer.centerOn(x, y); return [x, y]; });
+  await p.waitForTimeout(1500);
+  if (ford) {
+    s = await strip(); const shut = await p.evaluate(() => { const g = window.__seven.game; return g.fordShut && !g.walk[g.terrain.indexOf(3)]; });
+    ok.push(['spring floods: the fords are water, the strip says floods, fits the bar, its tip how long', shut && /^Spring \d:\d\d · floods$/.test(s.text) && s.inBar && /fords are flooded for \d+ s more/.test(s.tip), JSON.stringify(s)]);
+    if (process.argv[3]) await p.screenshot({ path: process.argv[3] });
+  } else console.log('note: this valley has no ford; the flood check is skipped');
   for (const [k, v, why] of ok) console.log(v ? 'ok  ' : 'FAIL', k, v ? '' : why || '');
   console.log('errors', JSON.stringify(errs)); await b.close(); process.exit(errs.length || ok.some(([, v]) => !v) ? 1 : 0);
 })();

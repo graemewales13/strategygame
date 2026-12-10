@@ -62,7 +62,7 @@ export class Game {
     this.map = map;
     this.W = map.w;
     this.H = map.h;
-    this.terrain = map.terrain;
+    this.terrain = map.terrain; this._fords = null; this.fordShut = false;   // (T81: the fords counted afresh for a new board)
     this.resources = map.resources;
     this.resAt = map.resAt;
     this.biome = map.biome;
@@ -195,7 +195,8 @@ export class Game {
     for (const v of this.villages) for (let y = v.ty; y < v.ty + v.size; y++) for (let x = v.tx; x < v.tx + v.size; x++) {   // a bush or tree inside a village's footprint is part of the village
       const r = x >= 0 && y >= 0 && x < W && y < H ? this.resAt?.[y * W + x] : -1; if (r >= 0 && this.resources[r]) this.resources[r].covered = true;   // (no mine can stand inside a village either)
     }
-    for (let i = 0; i < W * H; i++) walk[i] = terrain[i] !== T_WATER && terrain[i] !== T_ROCK && !block[i] ? 1 : 0;
+    const shut = this.fordShut = this.floodOn();   // (spring floods: the fords are water for a while, T81)
+    for (let i = 0; i < W * H; i++) walk[i] = terrain[i] !== T_WATER && terrain[i] !== T_ROCK && !block[i] && !(shut && terrain[i] === T_FORD) ? 1 : 0;
     this._comp = null;   // (the ground changed: which places connect is worked out again when next asked)
   }
   // Speed (T18): every walkable tile labelled with its connected region (4-neighbour, the same reach A* has, since a diagonal step
@@ -1057,7 +1058,7 @@ export class Game {
   seasonOn() { return !this.tutorial || this.tutorial.done; }
   seasonKey(t = this.seasonT) { return SEASON.order[Math.floor(t / SEASON.len) % SEASON.order.length]; }
   seasonLeft() { return SEASON.len - (this.seasonT % SEASON.len); }
-  seasonYear() { return 1 + Math.floor(this.seasonT / (SEASON.len * SEASON.order.length)); }
+  seasonYear(t = this.seasonT) { return 1 + Math.floor(t / (SEASON.len * SEASON.order.length)); }
   climate() { return SEASON.climate[this.biome] || SEASON.climate.temperate; }
   // what this season does to `k` (farm, forage, walk): 1 while the year waits (the tutorial); the climate sets winter's farms and walking
   seasonMul(k) {
@@ -1086,12 +1087,51 @@ export class Game {
     if (key === 'autumn' || (key === 'summer' && this.seasonLeft() <= SEASON.aiLead)) return rate * SEASON.len;
     return 0;
   }
+  // ---- T81: spring floods. From year SEASON.flood.from the first climate().flood seconds of spring close every ford (read from the
+  // saved clock, so a load or a reset needs nothing kept); recomputeWalk makes them water while it lasts.
+  hasFords() { if (this._fords == null) { let n = 0; for (let i = 0; i < this.terrain.length; i++) if (this.terrain[i] === T_FORD) n++; this._fords = n; } return this._fords > 0; }
+  floodLen() { return this.climate().flood ?? 60; }
+  floodOn(t = this.seasonT) { return this.seasonOn() && this.seasonKey(t) === 'spring' && this.seasonYear(t) >= SEASON.flood.from && (t % SEASON.len) < this.floodLen(); }
+  floodLeft() { return this.floodOn() ? this.floodLen() - (this.seasonT % SEASON.len) : 0; }
+  // seconds until the next flood closes the fords (0 while it lasts); the warning and the AI read it
+  floodIn() {
+    if (!this.seasonOn()) return Infinity;
+    if (this.floodOn()) return 0;
+    const year = SEASON.len * SEASON.order.length, next = Math.max(Math.ceil(this.seasonT / year), SEASON.flood.from - 1) * year;
+    return next - this.seasonT;
+  }
+  // the fords close or open: the walk grid is laid again; whoever stood on a ford wades to the nearest bank (towards where he was going)
+  // and whoever meant to cross halts at the bank, his path cut before the first ford tile
+  floodTurn() {
+    this.recomputeWalk();
+    const { W, terrain } = this, F = SEASON.flood;
+    if (!this.fordShut) { if (this.hasFords()) this.log(PLAYER, 'The spring waters fall: the fords can be crossed again.', 'good'); return; }
+    let halted = 0;
+    for (const u of this.units) {
+      if (u.hp <= 0 || u.inside) continue;
+      const tx = Math.floor(u.x), ty = Math.floor(u.y);
+      if (terrain[ty * W + tx] === T_FORD) {
+        const g = u.pathGoal, n = this.nearestWalkable(tx, ty, F.reach, g ? Math.floor(g[0]) : null, g ? Math.floor(g[1]) : null);
+        if (n) { u.x = n[0] + 0.5; u.y = n[1] + 0.5; this.ugMove(u); }
+        u.path = []; u.repathT = 0; if (u.team === PLAYER) halted++;
+        continue;
+      }
+      const i = u.path.findIndex(([x, y]) => terrain[Math.floor(y) * W + Math.floor(x)] === T_FORD);
+      if (i >= 0) { u.path = u.path.slice(0, i); if (u.team === PLAYER) halted++; }
+    }
+    if (this.hasFords()) this.log(PLAYER, `Spring floods: the river is over the fords for ${Math.round(this.floodLen())} s. Nobody crosses until the waters fall${halted ? `; ${halted} of yours halt at the bank` : ''}.`, 'warn');
+  }
   updateSeason(dt) {
-    if (!this.seasonOn()) { this.seasonWalk = 1; return; }
+    if (!this.seasonOn()) { this.seasonWalk = 1; if (this.fordShut) this.floodTurn(); return; }
     const was = this.seasonKey();
     this.seasonT += dt;
     const key = this.seasonKey();
     this.seasonWalk = this.seasonMul('walk');
+    if (this.floodOn() !== !!this.fordShut) this.floodTurn();
+    if (key === 'winter' && this.hasFords() && this.floodIn() <= SEASON.flood.warn && this.seasonWarned !== Math.floor(this.seasonT / SEASON.len)) {
+      this.seasonWarned = Math.floor(this.seasonT / SEASON.len);   // (the autumn warning is keyed by autumn's index, this by winter's)
+      this.log(PLAYER, `The thaw comes: in ${Math.ceil(this.floodIn())} s the spring floods close the fords for ${Math.round(this.floodLen())} s. A host that means to cross should cross now.`, 'info');
+    }
     if (key !== was) {
       const s = SEASON[key];
       this.log(PLAYER, key === 'winter' ? `Winter comes: ${this.climate().note}. Farms lie still and your people eat about ${this.winterRate(PLAYER).toFixed(1)} grain a second from the stockpile.${this.climate().chill > 0 ? ` Soldiers more than ${SEASON.field.r} tiles from your buildings and villages wear down in the cold.` : ''}` : `${s.label} (year ${this.seasonYear()}). ${s.info}`, key === 'winter' ? 'warn' : 'info');
@@ -1753,6 +1793,10 @@ export class Game {
   updateWanderers(dt) {
     for (const w of this.wanderers) {
       let step = WANDER.speed * dt;
+      if (this.fordShut && w.path.length) {   // spring floods (T81): folk on the road wait at the bank (one already wading wades on)
+        const ford = (x, y) => this.terrain[Math.floor(y) * this.W + Math.floor(x)] === T_FORD;
+        if (!ford(w.x, w.y) && ford(w.path[0][0], w.path[0][1])) continue;
+      }
       while (step > 0 && w.path.length) {
         const [px, py] = w.path[0], dx = px - w.x, dy = py - w.y, d = Math.hypot(dx, dy);
         if (d <= step) { w.x = px; w.y = py; w.path.shift(); step -= d; if (d > 0.001) w.face = dx >= 0 ? 1 : -1; } else { w.x += (dx / d) * step; w.y += (dy / d) * step; w.face = dx >= 0 ? 1 : -1; step = 0; }

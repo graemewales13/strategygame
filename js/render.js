@@ -116,6 +116,7 @@ export class Renderer {
     const isVis = (x, y) => !g.fogOn || vis[Math.floor(y) * g.W + Math.floor(x)] === 1;
 
     this.terrain.draw(ctx, this);
+    if (g.fordShut) this.floodWash(ctx, g, x0, y0, x1, y1, t, isSeen, z);   // spring floods over the fords (T81)
     this.shimmer(ctx, g, x0, y0, x1, y1, t, isSeen, z);
     this.clouds(ctx, t, z);
     if (ui?.placing) this.territory(ctx, g);
@@ -233,6 +234,22 @@ export class Renderer {
       if (q >= 2 && h > 0.86 && s > 0.92) {   // a glint of sun
         const [sx, sy] = this.toScreen(x + 0.5, y + 0.5); ctx.fillStyle = 'rgba(255,252,230,.85)'; ctx.fillRect(sx - 1.5 * z, sy - 1.5 * z, 3 * z, 3 * z);
       }
+    }
+    ctx.lineCap = 'butt';
+  }
+  // spring floods (T81): brown meltwater over each ford's planks, with a pale current across it, while the fords are closed.
+  // Drawn in code until the painted flooded-ford tile (ARTREQUIREMENTS priority 46) arrives.
+  floodWash(ctx, g, x0, y0, x1, y1, t, isSeen, z) {
+    const W = g.W, T = g.terrain;
+    ctx.lineCap = 'round';
+    for (let y = Math.max(0, y0 | 0); y < Math.min(g.H, y1); y++) for (let x = Math.max(0, x0 | 0); x < Math.min(W, x1); x++) {
+      if (T[y * W + x] !== T_FORD || !isSeen(x, y)) continue;
+      const h = hash(x, y);
+      ctx.fillStyle = 'rgba(52,92,112,.93)'; this.diamond(ctx, x, y, 1, 1); ctx.fill();
+      ctx.fillStyle = 'rgba(128,104,70,.32)'; this.diamond(ctx, x + 0.15, y + 0.15, 0.7, 0.7); ctx.fill();
+      const [sx, sy] = this.toScreen(x + 0.5, y + 0.5), ph = t * 1.8 + h * 20, ox = ((ph % 6) - 3) * 2.2 * z;
+      ctx.strokeStyle = `rgba(226,236,232,${0.25 + 0.2 * Math.sin(ph)})`; ctx.lineWidth = Math.max(1, 1.3 * z);
+      ctx.beginPath(); ctx.moveTo(sx - 8 * z + ox, sy - 1.5 * z); ctx.quadraticCurveTo(sx + ox, sy - 3.5 * z, sx + 8 * z + ox, sy - 1.5 * z); ctx.stroke();
     }
     ctx.lineCap = 'butt';
   }

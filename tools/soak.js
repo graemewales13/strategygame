@@ -79,7 +79,7 @@ for (const seed of seeds) {
       const inRange = (k.type === 'attack') && tg && distTo(u.x, u.y, tg) <= (UNITS[u.kind].range || 1.2) + 1.2;
       const working = inRange || tg && Math.hypot(u.x - (tg.x + (tg.size ? 0 : 0.5)), u.y - (tg.y + (tg.size ? 0 : 0.5))) < (tg.size ? 1.2 + tg.size : tg.type === 'village' ? 4.5 : 2.6);   // digging in place is not being stuck
       const s = track.get(u.id), moving = MOVING.has(u.task.type) && !working;
-      if (!s || !moving || Math.hypot(u.x - s.x, u.y - s.y) > 0.3 || s.task !== u.task.type) track.set(u.id, { x: u.x, y: u.y, t, task: u.task.type });
+      if (!s || !moving || g.fordShut || Math.hypot(u.x - s.x, u.y - s.y) > 0.3 || s.task !== u.task.type) track.set(u.id, { x: u.x, y: u.y, t, task: u.task.type });
       else if (t - s.t >= 40) { { const tt = g.byId.get(u.task.targetId ?? u.task.buildingId); flag(`stuck ${u.kind} while '${u.task.type}'`, t, `team ${u.team} #${u.id} at ${u.x.toFixed(1)},${u.y.toFixed(1)} for ${Math.round(t - s.t)}s -> ${tt ? `${tt.kind || 'unit'} t${tt.team ?? tt.owner} hp ${Math.round(tt.hp ?? tt.protection)} at ${tt.x.toFixed(1)},${tt.y.toFixed(1)} dist ${Math.hypot(u.x - tt.x, u.y - tt.y).toFixed(1)} path ${u.path.length} rel ${g.rel[u.team][tt.team ?? tt.owner]}` : 'none'}`); }; s.t = t; }
     }
     for (const p of g.players) {

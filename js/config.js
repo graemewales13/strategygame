@@ -496,6 +496,7 @@ export const CAMP = { min: 3, cost: { wood: 40 }, raise: 8, r: 6, heal: 0.5, qui
 export const SEASON = {
   len: 150, warn: 45, aiStore: 1.2, aiLead: 60,
   field: { r: 18, hurt: 0.004, floor: 0.4 },
+  flood: { warn: 30, from: 2, reach: 8 },   // T81: spring floods close the fords for the climate's `flood` seconds, from year `from`; a warning `warn` s before the thaw
   war: { lead: 60, damp: 0.3, strong: 2, tire: 0.15, hungry: 0.3 },
   order: ['spring', 'summer', 'autumn', 'winter'],
   spring: { label: 'Spring', farm: 0.9, forage: 1, walk: 1, info: 'Sowing: farms yield a little less.' },
@@ -504,11 +505,11 @@ export const SEASON = {
   winter: { label: 'Winter', farm: 0, forage: 0.6, walk: 0.88, eat: 0.06, village: 1.3, info: 'Farms lie still and every soul eats from the stockpile.' },
   hungry: { work: 0.75, loyalty: 0.03 },
   climate: {
-    temperate: { farm: 0, walk: 0.88, eat: 1, chill: 1, note: 'a common winter' },
-    steppe: { farm: 0, walk: 0.9, eat: 1.1, chill: 1.2, note: 'a dry, biting winter' },
-    desert: { farm: 0.5, walk: 1, eat: 0.7, chill: 0, note: 'a mild winter: farms still yield half' },
-    highland: { farm: 0, walk: 0.85, eat: 1.2, chill: 1.3, note: 'a hard mountain winter' },
-    winter: { farm: 0, walk: 0.8, eat: 1.35, chill: 1.6, note: 'the long white winter of the north' },
+    temperate: { farm: 0, walk: 0.88, eat: 1, chill: 1, flood: 60, note: 'a common winter' },
+    steppe: { farm: 0, walk: 0.9, eat: 1.1, chill: 1.2, flood: 45, note: 'a dry, biting winter' },
+    desert: { farm: 0.5, walk: 1, eat: 0.7, chill: 0, flood: 30, note: 'a mild winter: farms still yield half' },
+    highland: { farm: 0, walk: 0.85, eat: 1.2, chill: 1.3, flood: 75, note: 'a hard mountain winter' },
+    winter: { farm: 0, walk: 0.8, eat: 1.35, chill: 1.6, flood: 90, note: 'the long white winter of the north' },
   },
 };
 export const BELL = { r: 18, kinds: ['serf', 'scholar'], raidR: 14, foes: 2, odds: 1.5, quiet: 15 };

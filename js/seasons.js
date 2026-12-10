@@ -19,7 +19,9 @@ export function seasonText(g, p) {
   if (key === 'winter') tip += `, walking ${Math.round(g.seasonWalk * 100)}%.<br>Your ${g.mouthsOf(PLAYER)} people eat ${rate.toFixed(1)} grain a second: about ${need} more before spring; you hold ${Math.floor(p.food)}.${cold(g)}`;
   else if (key === 'autumn') tip += `.<br>Winter will eat about ${need} grain (${rate.toFixed(1)} a second); you hold ${Math.floor(p.food)}.${cold(g)} Few houses open a war this late in the year.`;
   else tip += '.';
+  if (g.fordShut) tip += `<br><span class='warn'>Spring floods: the fords are flooded for ${Math.ceil(g.floodLeft())} s more; nobody crosses the river.</span>`;
+  else if (g.hasFords() && g.floodIn() <= SEASON.len) tip += `<br>The spring floods close the fords for ${Math.round(g.floodLen())} s in ${Math.ceil(g.floodIn())} s.`;
   tip += `<br><span class='info'>${esc(g.biomeLabel || '')}: ${esc(g.climate().note)}. A bare stockpile in winter slows your serfs and costs your villages loyalty.</span>`;
   if (p.hungry) tip += `<br><span class='bad'>Your people go hungry.</span>`;
-  return { label: `${S.label} ${mm}${p.hungry ? ' · hungry' : ''}`, cls: p.hungry ? 'hungry' : key, tip };
+  return { label: `${S.label} ${mm}${g.fordShut ? ' · floods' : ''}${p.hungry ? ' · hungry' : ''}`, cls: p.hungry ? 'hungry' : key, tip };
 }
