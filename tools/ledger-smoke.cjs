@@ -4,7 +4,8 @@
 // page errors and the panel and the Ledger button fit a 1366x768 screen. Also (T52): the red count on the Idle button matches the idle serfs,
 // hides when none stand idle, a serf going idle sounds the chime once (counted by stubbing it), and Options has the chime's switch.
 // And (T53): a starving village is listed under Hungry villages, a click selects it, its Send grain button fills its store. A second
-// screenshot path takes the field with the village card.
+// screenshot path takes the field with the village card. And (T80): a looping camel's Routes row (dry), a click selects it, its card
+// shows the last laps and why it is dry; a third screenshot path takes that.
 const { chromium } = require('playwright');
 (async () => {
   const b = await chromium.launch(); const p = await b.newPage({ viewport: { width: 1366, height: 768 } });
@@ -68,5 +69,20 @@ const { chromium } = require('playwright');
   want(fed.food >= 59 && !fed.hunger && fed.have < 355, 'Send grain carts 60 grain into its store');
   const cb = await p.locator('#cmdPanel').boundingBox(); want(!!cb && cb.y + cb.height <= 768, 'the village card fits 1366x768');
   if (process.argv[3]) await p.screenshot({ path: process.argv[3] });
+  // T80: a looping camel has a Routes row in the ledger (dry when its book says so); a click selects it; its card shows the last laps
+  const cid = await p.evaluate((t) => { const { game: g, ui } = window.__seven; ui.clearSel(); const m = g.byId.get(t.m), s = g.seatOf(0);
+    const m2 = g.addBuilding('market', 0, Math.round(s.x - 10), Math.round(s.y + 6), true); g.recomputeWalk();
+    const c = g.addUnit('camel', 0, m.x + 2.5, m.y + 2.5); g.cmdRoute([c], m2, 'gold');
+    Object.assign(c.route, { laps: 3, hist: [0, 1, 2].map((i) => ({ coin: 0, goods: 0, mix: {}, drop: 0, t: i })), dry: 'your markets have nothing to send' });
+    return c.id; }, ids);
+  await p.keyboard.press('Escape'); await p.mouse.move(683, 300); await p.keyboard.press('l'); await p.waitForTimeout(1300);
+  const row = p.locator(`#ledgerPanel .prow[data-act="ledcamel"][data-id="${cid}"]`);
+  want(await row.count() === 1 && /Routes/.test(await p.locator('#ledgerPanel').textContent()) && /dry/.test(await row.textContent()), 'the ledger lists the camel\'s route, marked dry (T80)');
+  if (await row.count()) { await row.click(); await p.waitForTimeout(600); }
+  want(await p.evaluate((id) => { const u = window.__seven.ui.selUnits(); return u.length === 1 && u[0].id === id; }, cid), 'a click on the route row selects the camel');
+  const card = (await p.locator('#cmdPanel').textContent()).replace(/\s+/g, ' ');
+  want(/Last laps: \+0 · \+0 · \+0 coin/.test(card) && /Dry: your markets have nothing to send/.test(card), 'the camel card shows its last laps and why it is dry: ' + card.slice(0, 160));
+  const lb2 = await p.locator('#ledgerPanel').boundingBox(); want(!!lb2 && lb2.y + lb2.height <= 768, 'the ledger with Routes fits 1366x768');
+  if (process.argv[4]) await p.screenshot({ path: process.argv[4] });
   console.log('errors', JSON.stringify(errs)); await b.close(); process.exit(errs.length ? 1 : 0);
 })();

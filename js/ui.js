@@ -12,7 +12,7 @@ import { camelSprite, FIMG, SIMG, uiArt, RULER_ART } from './art.js';
 import { shortName } from './names.js';
 import { gfx, setQuality } from './gfx.js';
 import {
-  COALITION, NEED, SEASON, DOCTRINE, DIFFICULTY, HANDICAP, LEVEL_KEYS, counterWords, CLASS_WORD, ARMY_SEEN, answerTo, TILE, MAP_SIZES, PLAYER, KING, HOUSES, FACTIONS, UNITS, BUILDINGS, BUILD_ORDER_UI, RES, RES_LABEL, NODE_RES, VILLAGE_KINDS, AFTERMATH, WARE_JOY, DEMOLISH, BUILDERS, MIN_HOUSES, MAX_HOUSES, RELATIONS, MATS, MINEABLE, REFIT, SPY_INTEL, CAMEL_CAP, ROUTE_STOPS, WAREHOUSE_CAP, DISTRICT, LINKS, SPY_FEE, TRAIN, STANCES, STANCE, IDLE_ALERT, FORMATIONS, FORMATION, DRAFT, WAGE_FREE, INCOME_SOURCES, TAX, SHELF_CAP, MARKET_RADIUS, ALL_GOODS, GOOD_LABEL, GOOD_COLOR, GOOD_INFO, RES_VALUE, MINE_MAX_WORKERS, MINE_JOBS, RANKS, RANK_BONUS, SCIENCE, ARMS_STEEL, SCI_SILVER, SMELT, GARRISON, DRILL, TRAITS, ABILITIES, LEVY, VILLAGE_GARRISON, POP_HOUSING, SETTLE_FOOD, FARLANDS, DEEDS, CAPTAIN, TEMPERS, TECH, TECH_KEYS, GEAR, GEAR_KEYS, CRAFT_QUEUE, packWords, packOf, SIEGE_STORE, PEACE_COIN, CEDE, WAR_BOOK, BELL, KEEP_ARROWS, unitPlural, plural, FEAST, FEED, WARCRY, routWords, HEIR, WORKS, MERC, WAGE, TAVERN_REFRESH, CAMP } from './config.js';
+  COALITION, NEED, SEASON, DOCTRINE, DIFFICULTY, HANDICAP, LEVEL_KEYS, counterWords, CLASS_WORD, ARMY_SEEN, answerTo, TILE, MAP_SIZES, PLAYER, KING, HOUSES, FACTIONS, UNITS, BUILDINGS, BUILD_ORDER_UI, RES, RES_LABEL, NODE_RES, VILLAGE_KINDS, AFTERMATH, WARE_JOY, DEMOLISH, BUILDERS, MIN_HOUSES, MAX_HOUSES, RELATIONS, MATS, MINEABLE, REFIT, SPY_INTEL, CAMEL_CAP, ROUTE_STOPS, ROUTE, WAREHOUSE_CAP, DISTRICT, LINKS, SPY_FEE, TRAIN, STANCES, STANCE, IDLE_ALERT, FORMATIONS, FORMATION, DRAFT, WAGE_FREE, INCOME_SOURCES, TAX, SHELF_CAP, MARKET_RADIUS, ALL_GOODS, GOOD_LABEL, GOOD_COLOR, GOOD_INFO, RES_VALUE, MINE_MAX_WORKERS, MINE_JOBS, RANKS, RANK_BONUS, SCIENCE, ARMS_STEEL, SCI_SILVER, SMELT, GARRISON, DRILL, TRAITS, ABILITIES, LEVY, VILLAGE_GARRISON, POP_HOUSING, SETTLE_FOOD, FARLANDS, DEEDS, CAPTAIN, TEMPERS, TECH, TECH_KEYS, GEAR, GEAR_KEYS, CRAFT_QUEUE, packWords, packOf, SIEGE_STORE, PEACE_COIN, CEDE, WAR_BOOK, BELL, KEEP_ARROWS, unitPlural, plural, FEAST, FEED, WARCRY, routWords, HEIR, WORKS, MERC, WAGE, TAVERN_REFRESH, CAMP } from './config.js';
 import { drawCrest, drawVale } from './render.js';
 import { intel, ranking, DIPLO, pactWhy, allianceNeed, dread, coalitionOf, coalitionAgainst, coalitionWords, coalitionCall, wrongOf } from './diplomacy.js';
 import { groupUnits, groupRow, cleanGroups } from './groups.js';
@@ -619,6 +619,14 @@ export class UI {
       const coinTip = k === 'gold' && coin.length ? `<br>Earned a minute: ${coin.map(([s, v]) => `${s} ${Math.round(v)}`).join(', ')}` : '';
       html += `<div class="prow lgood" ${tip(`<b>${GOOD_LABEL[k]}</b><br>${have} in store${rates ? `; ${num(r)} a minute after what was spent` : ''}.${coinTip}`)}><span class="pname">${dot(k)} ${GOOD_LABEL[k]}</span><span class="pq"><b>${have}</b>${rates ? ` <span class="${r > 0.05 ? 'lup' : r < -0.05 ? 'ldown' : 'lflat'}">${num(r)}/min</span>` : ''}</span></div>`;
     }
+    const camels = g.units.filter((u) => u.team === PLAYER && u.kind === 'camel' && u.hp > 0 && u.route?.stops?.length);
+    if (camels.length) {   // every loop and what it earns (T80)
+      html += `<div class="lsec">Routes <small>(coin a lap, the last ${ROUTE.book})</small></div>`;
+      for (const u of camels) {
+        const r = u.route, h = r.hist || [], laps = h.length ? h.map((l) => Math.floor(l.coin)).join(' · ') : 'first lap';
+        html += `<div class="prow${r.dry ? ' idle' : ''}${this.sel.type === 'units' && this.sel.ids?.length === 1 && this.sel.ids[0] === u.id ? ' on' : ''}" data-act="ledcamel" data-id="${u.id}" ${tip(`<b>${esc(u.name || 'Camel')}</b><br>${r.stops.length} market${r.stops.length > 1 ? 's' : ''} on its loop, ${r.laps || 0} laps, +${Math.floor(r.earned)} coin in all.${r.dry ? `<br>Dry: ${esc(r.dry)}.` : ''}<br>Click to select it and go there.`)}><span class="pname">${dot('gold')} ${esc((u.name || 'Camel').split(' ')[0])} <small>${r.stops.length}</small></span><span class="pq">${r.dry ? '<b class="pidle">dry</b> ' : ''}${laps}</span></div>`;
+      }
+    }
     const st = stores(g, PLAYER);
     if (st.length) {
       html += '<div class="lsec">Markets and warehouses</div>';
@@ -690,6 +698,7 @@ export class UI {
         const L = (this.ledgerI ||= {}), i = L[d.job] = ((L[d.job] ?? -1) + 1) % us.length, u = us[i]; this.r.centerOn(u.x, u.y);
         break;
       }
+      case 'ledcamel': { const u = g.byId.get(+d.id); if (u && u.hp > 0) { this.setUnits([u]); this.r.centerOn(u.x, u.y); } break; }   // T80
       case 'ledfarm': { const ids = labour(g, PLAYER).farms; if (!ids.length) break; const L = (this.ledgerI ||= {}), i = L.farm = ((L.farm ?? -1) + 1) % ids.length; this.showBuilding(ids[i]); break; }
       case 'bpick': { if (this.sel.type === 'building' && this.sel.ids?.includes(+d.id)) { this.sel.id = +d.id; if (d.go) { const o = g.byId.get(+d.id); if (o) this.r.centerOn(o.x, o.y); } } break; }   // T49: show this one of the set
       case 'cancel': { const b = this.selEntity(); if (b) this.host.send({ type: 'cancel', buildingId: b.id, index: +d.i }); break; }
@@ -1621,15 +1630,24 @@ export class UI {
     if (stops.length) {
       html += `<div class="stoplist">${stops.map((m, i) => {
         const prev = circ[i], q = g.legQuote(PLAYER, prev, m, 100), own = m.team === PLAYER, here = single && r.i === i + 1;
-        return `<div class="stoprow ${here ? 'cur' : ''}"><span class="sn">${i + 1}. ${esc(g.stopName(m))}</span><span class="st">${q.n >= 1 ? `${own ? 'carries' : 'sells'} ~${Math.round(q.profit)} coin/trip` : 'little to carry yet'}</span><button class="cbtn mini" data-act="routestop" data-market="${m.id}" data-tip="${encodeURIComponent('<b>Remove this stop</b>')}">×</button></div>`;
+        return `<div class="stoprow ${here ? 'cur' : ''}"><span class="sn">${i + 1}. ${esc(g.stopName(m))}</span><span class="st">${q.n >= 1 ? (q.profit >= 1 ? `${own ? 'carries' : 'sells'} ~${Math.round(q.profit)} coin/trip` : `moves ${q.n} goods, little coin`) : 'little to carry yet'}</span><button class="cbtn mini" data-act="routestop" data-market="${m.id}" data-tip="${encodeURIComponent('<b>Remove this stop</b>')}">×</button></div>`;
       }).join('')}</div>`;
       if (single) {
         const dest = circ[r.i], leg = r.leg && r.leg.to === dest?.id ? r.leg : null;
+        html += this.routeBook(r);
         html += `<div class="hint">${r.laps || 0} laps, <b>+${Math.floor(r.earned)} coin</b> from trade. ${u.task.stage === 'dwell' ? 'Trading at the market.' : `On its way to <b>${dest ? esc(g.stopName(dest)) : 'a market'}</b>.`} ${leg && leg.n >= 1 ? `Carrying ${esc(kinds(leg.items))}${leg.profit >= 1 ? `, about +${Math.round(leg.profit)} coin` : ''}.` : 'Nothing worth carrying on this leg yet; it keeps walking the loop and will pick up goods as shelves fill.'}</div>`;
       }
     }
     html += stops.length < ROUTE_STOPS ? `<div class="hint">Or <b>click a market</b> on the map to add it to the loop (yours, or a treaty partner's). Click one of its stops again to remove it.</div>` : `<div class="hint">The loop is full (${ROUTE_STOPS} markets). Click a stop's × to swap one.</div>`;
     return html;
+  }
+  // a route's book (T80): the coin and goods of its last laps, newest last, and why it is dry when it is
+  routeBook(r) {
+    const h = r?.hist || [];
+    if (!h.length) return `<div class="hint routebook">No lap finished yet: the coin of each lap shows here once it is home again.</div>`;
+    const mix = (m) => Object.entries(m || {}).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, n]) => `${n} ${GOOD_LABEL[k].toLowerCase()}`).join(', ');
+    const laps = h.map((l) => `<b class="${l.coin < ROUTE.dry ? 'pidle' : 'lup'}">+${Math.floor(l.coin)}</b>`).join(' · '), last = h[h.length - 1];
+    return `<div class="hint routebook${r.dry ? ' dry' : ''}" data-tip="${encodeURIComponent(`<b>The route's book</b><br>Coin earned on each of the last ${h.length} lap${h.length > 1 ? 's' : ''} (home, every stop, home again), oldest first.${last.goods ? `<br>Last lap moved ${last.goods} goods: ${mix(last.mix)}.` : ''}`)}">Last laps: ${laps} coin${last.goods ? `, ${last.goods} goods the last` : ''}.${r.dry ? ` <b class="pidle">Dry: ${esc(r.dry)}.</b>` : ''}</div>`;
   }
   pullText(v) {
     const g = this.game, pulls = g.pullsFor(v);

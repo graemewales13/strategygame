@@ -3015,6 +3015,7 @@ export class Game {
       u.inside = null; u.home = home.id; u.parked = false;
       const r = u.route || (u.route = { stops: [], i: 0, want: ALL_GOODS.includes(want) ? want : 'gold', earned: 0, trips: 0, laps: 0, moved: false });
       const at = r.stops.indexOf(t.id);
+      r.hist = []; r.dry = null; r.lapFrom = r.earned; r.lapGoods = 0; r.lapMix = {}; r.lapDrop = 0;   // a changed route starts a fresh book (T80)
       if (at >= 0) { r.stops.splice(at, 1); if (r.i >= r.stops.length) r.i = 0; if (!r.stops.length) { u.route = null; this.caravanHome(u); } done++; continue; }
       if (r.stops.length >= ROUTE_STOPS) { say(`A camel keeps at most ${ROUTE_STOPS} markets. Click one of its stops to remove it first.`); continue; }
       r.stops.push(t.id); done++;
@@ -3161,7 +3162,7 @@ export class Game {
     }
     // on to the next stop
     const nextI = (r.i + 1) % circ.length, N = circ[nextI];
-    if (r.i === 0 && r.moved) { r.laps++; r.trips++; p.trips++; }
+    if (r.i === 0 && r.moved) { r.laps++; r.trips++; p.trips++; this.closeLap(u, r); }
     if (own && N.team !== team && !(u.purse > 0)) { const w = Math.min(ROUTE.purse, Math.floor(p.gold * 0.5)); if (w >= 10) { p.gold -= w; u.cargo.gold = (u.cargo.gold || 0) + w; u.purse = w; } }
     const q = this.legQuote(team, S, N, own ? 0 : (u.cargo.gold || 0), Math.max(0, CAMEL_CAP - this.goodsTotal(u)));
     const shelf = S.stock || (S.stock = {}), them = !own ? this.players[S.team] : null;
@@ -3169,9 +3170,34 @@ export class Game {
       const n = q.items[g];
       if (!own) { const pay = q.costOf[g] || 0; u.cargo.gold = Math.max(0, (u.cargo.gold || 0) - pay); them.gold += pay; }
       shelf[g] -= n; u.cargo[g] = (u.cargo[g] || 0) + n; u.src[g] = (u.src[g] || 0) + q.srcSum[g]; if (!own) u.imp[g] = (u.imp[g] || 0) + n;
+      r.lapGoods = (r.lapGoods || 0) + n; const mx = r.lapMix || (r.lapMix = {}); mx[g] = (mx[g] || 0) + n;   // (what this lap moves, for the route's book: T80)
     }
     r.leg = { from: S.id, to: N.id, n: q.n, profit: q.profit, items: q.items };
     r.i = nextI; r.moved = true; k.stage = 'dwell'; k.t = 0; k.stuck = 0; u._front = null;
+  }
+  // ---- the route's book (T80): each finished lap notes the coin it earned and the goods it moved; the last ROUTE.book laps are kept on the
+  // route (saved with the camel, read by no rule). A route whose last ROUTE.book laps all earned under ROUTE.dry coin is marked dry, and the
+  // player is told once why. A lap is home -> every stop -> home; it closes on arrival home, before the next load.
+  closeLap(u, r) {
+    const coin = Math.max(0, r.earned - (r.lapFrom || 0)), mix = {};
+    for (const g in r.lapMix || {}) if (r.lapMix[g] >= 1) mix[g] = Math.round(r.lapMix[g]);
+    (r.hist || (r.hist = [])).push({ coin: Math.round(coin * 10) / 10, goods: Math.round(r.lapGoods || 0), mix, drop: r.lapDrop || 0, t: Math.round(this.time) });
+    while (r.hist.length > ROUTE.book) r.hist.shift();
+    r.lapFrom = r.earned; r.lapGoods = 0; r.lapMix = {}; r.lapDrop = 0;
+    const dry = r.hist.length >= ROUTE.book && r.hist.every((h) => h.coin < ROUTE.dry);
+    if (!dry) { r.dry = null; return; }
+    if (r.dry) return;
+    r.dry = this.routeWhy(u, r);
+    if (u.team === PLAYER) this.log(PLAYER, `${u.name || 'A camel'}'s route has earned nothing for ${ROUTE.book} laps: ${r.dry}.`, 'warn');
+  }
+  // why a route earns nothing, in the player's words
+  routeWhy(u, r) {
+    const circ = this.circuitOf(u), goods = (m) => { let n = 0; for (const k in m.stock || {}) if (k !== 'gold') n += m.stock[k] || 0; return n; };
+    if (r.hist.some((h) => h.drop)) return 'a market was dropped from it, so it runs short';
+    const bare = circ.find((m) => m.team !== u.team && goods(m) < 1 && this.availFor(m, 'gold') < 5);
+    if (bare) return `${this.stopName(bare)} has nothing on its shelf and no coin to buy with`;
+    if (r.hist.every((h) => h.goods < 1)) return circ.filter((m) => m.team === u.team).every((m) => goods(m) < 1) ? 'your markets have nothing to send: their shelves are bare (mines, foundries and warehouses beside a market stock it)' : 'nothing on its shelves fetches more at the next stop: add a market further off or a trade partner\'s';
+    return 'what it carries fetches no more at the next stop than where it was loaded: add a market further off or a trade partner\'s';
   }
   doRoute(u, dt) {
     const k = u.task, r = u.route;
@@ -3184,7 +3210,7 @@ export class Game {
     for (let n = r.stops.length - 1; n >= 0; n--) {
       const m = this.byId.get(r.stops[n]);
       const why = !m || m.hp <= 0 || m.kind !== 'market' ? 'the market is gone' : (() => { const c = this.canDeal(u.team, m); return c.ok ? '' : c.reason; })();
-      if (why) { if (u.team === PLAYER) this.log(PLAYER, `A camel drops a stop: ${why}`, 'warn'); r.stops.splice(n, 1); r.i = 0; }
+      if (why) { if (u.team === PLAYER) this.log(PLAYER, `A camel drops a stop: ${why}`, 'warn'); r.stops.splice(n, 1); r.i = 0; r.lapDrop = (r.lapDrop || 0) + 1; }
     }
     if (!r.stops.length) return cancel('A route ends: no market is left to visit.');
     const circ = this.circuitOf(u);

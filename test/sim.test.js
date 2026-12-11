@@ -471,6 +471,33 @@ test('caravan (T-154): a route left with only its home market ends, and the came
   g.tick(0.1); assert.equal(camel.route, null, 'the degenerate route ends'); assert.notEqual(camel.task.stage, 'dwell');
 });
 
+test('caravan (T80): a route keeps a book of its last laps (coin and goods), marks itself dry after laps that earn nothing and says why; saved', () => {
+  const g = new Game({ seed: 9, houses: 3, ai: false, fog: false });
+  const mk = placeNear(g, 0, 'market'), m2 = g.addBuilding('market', 0, mk.tx + 6, mk.ty + 6, true); g.recomputeWalk();
+  mk.stock = {}; m2.stock = {};
+  const camel = g.addUnit('camel', 0, mk.x + 2.5, mk.y + 2.5);
+  assert.equal(g.cmdRoute([camel], m2, 'gold'), true);
+  const r = camel.route; assert.deepEqual(r.hist, [], 'a new route starts an empty book');
+  const said = () => g.events.filter((e) => /earned nothing for 3 laps/.test(e.text));
+  for (let i = 0; i < 3000 && (r.hist?.length || 0) < 3; i++) { mk.stock = {}; m2.stock = {}; g.tick(0.1); }
+  assert.equal(r.hist.length, 3, 'three laps in the book: ' + r.laps);
+  assert.ok(r.hist.every((h) => h.coin < 1 && h.goods === 0), JSON.stringify(r.hist));
+  assert.ok(r.dry && /shelves are bare/.test(r.dry), 'dry, and why: ' + r.dry);
+  assert.equal(said().length, 1, 'the player is told once');
+  // a lap that pays clears the mark; the book keeps only the last three
+  r.earned += 25; r.lapGoods = 12; r.lapMix = { iron: 12 }; g.closeLap(camel, r);
+  assert.equal(r.hist.length, 3); assert.equal(r.dry, null, 'a paying lap clears dry');
+  assert.deepEqual([r.hist[2].coin, r.hist[2].goods, r.hist[2].mix], [25, 12, { iron: 12 }]);
+  // saved with the camel
+  const g2 = new Game({ seed: 9, houses: 3, ai: false }); g2.restore(JSON.parse(JSON.stringify(g.serialize())));
+  assert.deepEqual(g2.byId.get(camel.id).route.hist, r.hist, 'the book survives a save');
+  // changing the route starts a fresh book; a dropped stop is named as the reason
+  const m3 = g.addBuilding('market', 0, mk.tx - 7, mk.ty + 6, true); g.recomputeWalk();
+  assert.equal(g.cmdRoute([camel], m3, 'gold'), true); assert.deepEqual(r.hist, []);
+  r.hist = [{ coin: 0, goods: 0, mix: {}, drop: 1, t: 0 }, { coin: 0, goods: 0, mix: {}, drop: 0, t: 0 }]; r.lapFrom = r.earned; g.closeLap(camel, r);
+  assert.ok(/dropped/.test(r.dry), r.dry);
+});
+
 test('orders: any soldier or serf can attack a building by right-click; camels cannot; recruits become spies', () => {
   const g = new Game({ seed: 5, houses: 3, ai: false }); g.fogOn = false;
   const e = placeNear(g, 1, 'keep'), us = [g.addUnit('serf', 0, e.x - 5, e.y), g.addUnit('serf', 0, e.x - 5, e.y + 1), g.addUnit('camel', 0, e.x - 5, e.y + 2), g.addUnit('recruit', 0, e.x - 5, e.y + 3)];

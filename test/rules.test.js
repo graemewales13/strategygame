@@ -1842,6 +1842,13 @@ test('idle serf count and chime (T52): one rule with the ledger, first look sile
   assert.equal(snap(), before, 'reading changes nothing');
 });
 
+test('README trade text matches the camel rules (T-167): camels trade with markets only, no Select route or Bring home', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  for (const stale of ['treaty partner\'s market or any village', 'Select route', 'Bring home', 'independent villages pay a little less', 'Village purses refill']) assert.ok(!readme.includes(stale), `README no longer says "${stale}"`);
+  assert.ok(/camels trade with markets only, never with villages/.test(readme), 'README says camels trade with markets only');
+  assert.ok(/\*\*Routes\*\* section/.test(readme) && readme.includes('marked **dry**'), 'README names the route book and the dry mark (T80)');
+});
+
 test('README layout names every module in js/ and every test file (T-104)', () => {
   const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
   const lay = readme.slice(readme.indexOf('## Layout'), readme.indexOf('## Multiplayer note'));
