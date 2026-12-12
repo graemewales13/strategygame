@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { Game } from '../js/game.js';
-import { PLAYER, UNITS, INFLUENCE_HOME, ROUTE_STOPS, TECH, MINE_JOBS } from '../js/config.js';
+import { PLAYER, UNITS, INFLUENCE_HOME, ROUTE_STOPS, ROUTE, TECH, MINE_JOBS } from '../js/config.js';
+import { treasury } from '../js/ai.js';
 
 // Deterministic runs: the sim uses Math.random for spawn jitter and spy catches.
 let _s = 12345;
@@ -496,6 +497,32 @@ test('caravan (T80): a route keeps a book of its last laps (coin and goods), mar
   assert.equal(g.cmdRoute([camel], m3, 'gold'), true); assert.deepEqual(r.hist, []);
   r.hist = [{ coin: 0, goods: 0, mix: {}, drop: 1, t: 0 }, { coin: 0, goods: 0, mix: {}, drop: 0, t: 0 }]; r.lapFrom = r.earned; g.closeLap(camel, r);
   assert.ok(/dropped/.test(r.dry), r.dry);
+});
+
+test('caravan (T86): a rival re-routes a camel whose loop is dry to the loop that quotes best, never the same stops, once per ROUTE.reroute; saved', () => {
+  const g = new Game({ seed: 9, houses: 3, ai: false, fog: false });
+  const mk = placeNear(g, 1, 'market'), m2 = placeNear(g, 1, 'market', 9, 20), pm = placeNear(g, 2, 'market');
+  g.known[1][2] = g.known[2][1] = true; g.rel[1][2] = g.rel[2][1] = 'trade';
+  mk.stock = { iron: 40 }; m2.stock = { iron: 40 }; pm.stock = {};   // the two own markets hold the same goods: the own loop earns nothing
+  const camel = g.addUnit('camel', 1, mk.x + 2.5, mk.y + 2.5); camel.home = mk.id;
+  assert.equal(g.cmdRoute([camel], m2, 'gold'), true);
+  assert.equal(g.rerouteDry(camel), false, 'a loop not marked dry is left alone');
+  assert.ok(g.loopQuote(1, mk, [m2.id]) < ROUTE.dry && g.loopQuote(1, mk, [pm.id]) > ROUTE.dry);
+  camel.route.dry = 'nothing on its shelves fetches more at the next stop';
+  const p = g.players[1]; p.routeT = 0;
+  treasury(g, 1, p, g.seatOf(1), []);
+  assert.deepEqual(camel.route.stops, [pm.id], 'the treasurer sends it to the partner that pays');
+  assert.equal(camel.route.dry ?? null, null, 'a fresh loop, a fresh book'); assert.equal(camel.rerouted, 1); assert.equal(camel.task.type, 'caravan');
+  // dry again at once: not before ROUTE.reroute seconds, and never to a loop no better than the dry one
+  camel.route.dry = 'test'; assert.equal(g.rerouteDry(camel), false, 'once per ROUTE.reroute');
+  g.time += ROUTE.reroute + 1; pm.stock = { iron: 80 }; mk.stock = {}; m2.stock = {};   // now every loop is bare
+  assert.equal(g.rerouteDry(camel), false, 'nothing better: the loop runs on'); assert.deepEqual(camel.route.stops, [pm.id]); assert.notEqual(camel.task.type, 'idle');
+  // saved with the camel; the player's camels are never re-routed by the treasurer
+  const g2 = new Game({ seed: 9, houses: 3, ai: false }); g2.restore(JSON.parse(JSON.stringify(g.serialize())));
+  assert.equal(g2.byId.get(camel.id).rerouteAt, camel.rerouteAt, 'the try is saved');
+  const mine = placeNear(g, 0, 'market'), pc = g.addUnit('camel', 0, mine.x + 2.5, mine.y + 2.5);
+  pc.route = { stops: [pm.id], i: 0, want: 'gold', earned: 0, trips: 0, laps: 0, moved: false, dry: 'x' };
+  g.players[0].routeT = 0; treasury(g, 1, g.players[1], g.seatOf(1), []); assert.equal(pc.rerouteAt, undefined, 'a rival reads only its own books');
 });
 
 test('orders: any soldier or serf can attack a building by right-click; camels cannot; recruits become spies', () => {

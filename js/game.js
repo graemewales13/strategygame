@@ -3039,23 +3039,69 @@ export class Game {
     for (const u of camels) {
       const home = this.routeHome(u);
       if (!home) return say('A route starts at one of your markets: raise a market first.');
-      let pool;
-      if (mode === 'partners') {
-        const deal = this.buildings.filter((b) => b.kind === 'market' && b.team !== team && b.built >= 1 && b.hp > 0 && this.canDeal(team, b).ok);
-        pool = deal.filter((b) => Math.hypot(b.x - home.x, b.y - home.y) < this.routeReach());
-        if (deal.length && !pool.length) return say(`Your trade partners' markets are too far for a camel (over ${Math.round(this.routeReach())} tiles from its home market): raise a market nearer them.`);
-        pool.sort((a, b) => (this.legQuote(team, home, b, ROUTE.purse).profit + this.legQuote(team, b, home, ROUTE.purse).profit) - (this.legQuote(team, home, a, ROUTE.purse).profit + this.legQuote(team, a, home, ROUTE.purse).profit));
-        pool = pool.slice(0, Math.min(3, ROUTE_STOPS));
-      } else pool = this.marketsOf(team).filter((m) => m.id !== home.id);
-      const order = []; let cur = home;
-      while (pool.length && order.length < ROUTE_STOPS) { pool.sort((a, b) => Math.hypot(a.x - cur.x, a.y - cur.y) - Math.hypot(b.x - cur.x, b.y - cur.y)); cur = pool.shift(); order.push(cur); }
-      if (!order.length) return say(mode === 'partners' ? 'No treaty partner has a market in reach: open trade with a house you have met first.' : 'You have no other market to loop to: raise a second market.');
-      u.inside = null; u.home = home.id; u.parked = false;
-      u.route = { stops: order.map((m) => m.id), i: 0, want: 'gold', earned: 0, trips: 0, laps: 0, moved: false };
-      u.task = { type: 'caravan', route: true, stage: 'go', t: 0 }; u.path = []; this.setPathToEntity(u, home); n++;
+      const plan = this.autoStops(team, home, mode);
+      if (plan.why) return say(plan.why);
+      this.setLoop(u, home, plan.stops); n++;
     }
     if (team === PLAYER && !quiet) this.log(team, `${camels.length > 1 ? camels.length + ' camels' : (camels[0].name || 'The camel')} now loop${camels.length > 1 ? '' : 's'} ${mode === 'partners' ? 'to your trade partners' : 'between all your markets'}.`, 'good');
     return n > 0;
+  }
+  // the stops of an automatic loop from this home market: every market of the house ('own') or the three best partner markets in reach
+  // ('partners'), nearest first; { stops: [ids] } or { why } (shared by the Trade buttons and the rivals' re-routing, T86)
+  autoStops(team, home, mode) {
+    let pool;
+    if (mode === 'partners') {
+      const deal = this.buildings.filter((b) => b.kind === 'market' && b.team !== team && b.built >= 1 && b.hp > 0 && this.canDeal(team, b).ok);
+      pool = deal.filter((b) => Math.hypot(b.x - home.x, b.y - home.y) < this.routeReach());
+      if (deal.length && !pool.length) return { why: `Your trade partners' markets are too far for a camel (over ${Math.round(this.routeReach())} tiles from its home market): raise a market nearer them.` };
+      pool.sort((a, b) => (this.legQuote(team, home, b, ROUTE.purse).profit + this.legQuote(team, b, home, ROUTE.purse).profit) - (this.legQuote(team, home, a, ROUTE.purse).profit + this.legQuote(team, a, home, ROUTE.purse).profit));
+      pool = pool.slice(0, Math.min(3, ROUTE_STOPS));
+    } else pool = this.marketsOf(team).filter((m) => m.id !== home.id);
+    const order = []; let cur = home;
+    while (pool.length && order.length < ROUTE_STOPS) { pool.sort((a, b) => Math.hypot(a.x - cur.x, a.y - cur.y) - Math.hypot(b.x - cur.x, b.y - cur.y)); cur = pool.shift(); order.push(cur); }
+    if (!order.length) return { why: mode === 'partners' ? 'No treaty partner has a market in reach: open trade with a house you have met first.' : 'You have no other market to loop to: raise a second market.' };
+    return { stops: order.map((m) => m.id) };
+  }
+  // a fresh loop from home through these stops (a fresh book too); the camel heads home first with whatever it carries
+  setLoop(u, home, stops) {
+    u.inside = null; u.home = home.id; u.parked = false;
+    u.route = { stops: stops.slice(), i: 0, want: 'gold', earned: 0, trips: 0, laps: 0, moved: false };
+    u.task = { type: 'caravan', route: true, stage: 'go', t: 0 }; u.path = []; this.setPathToEntity(u, home);
+  }
+  // what a whole lap of these stops would earn today, by the same quotes the camel loads by (home -> each stop -> home)
+  loopQuote(team, home, stops) {
+    const c = [home, ...stops.map((id) => this.byId.get(id)).filter(Boolean)];
+    if (c.length < 2) return 0;
+    let s = 0;
+    for (let i = 0; i < c.length; i++) s += this.legQuote(team, c[i], c[(i + 1) % c.length], ROUTE.purse).profit;
+    return s;
+  }
+  // ---- a rival's treasurer reads the route book (T86): a loop marked dry is given the best other loop the house can run from its home
+  // market (all its own markets, its best partners', or the one partner market that quotes best), judged by loopQuote; never the same
+  // stops again, and only one that quotes at least ROUTE.dry coin a lap and better than the dry one. At most once a camel per
+  // ROUTE.reroute seconds (u.rerouteAt, saved with the camel); with nothing better the loop runs on (a route camel never stands idle).
+  rerouteDry(u) {
+    const r = u.route;
+    if (!r || !r.dry || u.hp <= 0 || u.kind !== 'camel') return false;
+    if (this.time - (u.rerouteAt ?? -1e9) < ROUTE.reroute) return false;
+    u.rerouteAt = this.time;
+    const team = u.team, home = this.routeHome(u); if (!home) return false;
+    const key = (ids) => ids.slice().sort((a, b) => a - b).join(','), cur = key(r.stops);
+    const plans = [];
+    for (const mode of ['own', 'partners']) { const p = this.autoStops(team, home, mode); if (p.stops) plans.push(p.stops); }
+    const single = this.buildings.filter((b) => b.kind === 'market' && b.team !== team && b.built >= 1 && b.hp > 0 && this.canDeal(team, b).ok && Math.hypot(b.x - home.x, b.y - home.y) < this.routeReach());
+    for (const b of single) plans.push([b.id]);
+    let best = null, bs = Math.max(ROUTE.dry, this.loopQuote(team, home, r.stops) + 0.5);
+    const seen = new Set([cur]);
+    for (const ids of plans) {
+      const k = key(ids); if (seen.has(k)) continue; seen.add(k);
+      const q = this.loopQuote(team, home, ids);
+      if (q > bs) { bs = q; best = ids; }
+    }
+    if (!best) return false;
+    this.setLoop(u, home, best);
+    u.rerouted = (u.rerouted || 0) + 1;
+    return true;
   }
   // A camel with nothing to do never just stands there: once idle it goes back to work, round its own route, or round every market of its house,
   // or to the best treaty partners. Only a camel the player stopped or sent somewhere by hand stays put until given a route again.

@@ -4,7 +4,7 @@
 
 import { deliberate, DIPLO, stance, pressWar, STANCE, coalitionOf } from './diplomacy.js';
 import { curveAt, blendPlan, lerp, clamp } from './learn.js';
-import { BUILDINGS, UNITS, NODE_RES, PLAYER, MATS, MINE_MAX_WORKERS, KING, WAGE_FREE, ALL_GOODS, RES_VALUE, CAPTAIN, FOUND, DOCTRINE, HOUSES, GEAR, GEAR_KEYS, GUARD, GARRISON, SPY_COVER, SIEGE, SIEGE_STORE, BELL, PATROL, EXPLORE, FEAST, FEED, NEED, WORKS, SIGNAL, COUNTER, COUNTER_AI, UNIT_CLASS, DEFEND_R, WARCRY, COALITION, HEIR, MERC, CAMP } from './config.js';
+import { BUILDINGS, ROUTE, UNITS, NODE_RES, PLAYER, MATS, MINE_MAX_WORKERS, KING, WAGE_FREE, ALL_GOODS, RES_VALUE, CAPTAIN, FOUND, DOCTRINE, HOUSES, GEAR, GEAR_KEYS, GUARD, GARRISON, SPY_COVER, SIEGE, SIEGE_STORE, BELL, PATROL, EXPLORE, FEAST, FEED, NEED, WORKS, SIGNAL, COUNTER, COUNTER_AI, UNIT_CLASS, DEFEND_R, WARCRY, COALITION, HEIR, MERC, CAMP } from './config.js';
 
 const WAR_AFTER_DEFAULT = 600;   // seconds of peace before any house marches on another: time to build an economy and an army first
 const PLAN = [
@@ -767,6 +767,8 @@ export function treasury(game, team, p, seat, serfs) {
     if (camels.length + q < want && p.gold > 90 && (UNITS.camel.nopop || game.popUsed(team) < game.popCap(team))) game.train(team, mk.id, 'camel');   // (pack animals need no room, as for the player: T-063)
     if (p.routeT <= 0) {
       p.routeT = 25;
+      const dry = camels.find((c) => c.route?.dry && !(game.time - (c.rerouteAt ?? -1e9) < ROUTE.reroute));   // the route book says a loop pays nothing: try a better one (T86)
+      if (dry) game.rerouteDry(dry);
       const idle = camels.filter((c) => !c.route && c.task.type === 'idle');
       if (idle.length && pbc && pbc.routeUse >= 0.4 && markets.length >= 2 && game.cmdRouteAuto([idle[0]], 'own')) { /* the player ran camel loops between their own markets: so do we */ }
       else if (idle.length) {

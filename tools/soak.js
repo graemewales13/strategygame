@@ -103,6 +103,7 @@ for (const seed of seeds) {
     for (const v of g.villages) { for (const k in v.stores || {}) if (!(v.stores[k] >= 0)) flag('bad village stock', t, `${v.name} ${k}=${v.stores[k]}`); for (const id of v.garrison || []) { const u = g.byId.get(id); if (!u || u.inside !== v.id) flag('village garrison out of sync', t, v.name); } }
     for (const u of g.units) {
       if (u.hp <= 0) continue;
+      if (u.kind === 'camel' && u.route?.dry) flag('camel loop dry', t, `team ${u.team} #${u.id}: ${u.route.dry}`);   // (T86: a rival re-routes a dry loop)
       if (u.kind === 'camel' && g.cargoTotal(u) - ((u.cargo && u.cargo.gold) || 0) > 40.01) flag('camel overloaded', t, g.cargoTotal(u));
       if (u.inside && !g.byId.get(u.inside)) flag('unit inside a vanished building', t, `${u.kind} team ${u.team}`);
       const tid = u.task.targetId ?? u.task.buildingId;
