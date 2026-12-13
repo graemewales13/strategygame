@@ -24,7 +24,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ART_B = new Set(['keep','cottage','farm','mill','warehouse','market','forge','workshop','tavern','academy','temple','barracks','archery','stable','tower','mine','foundry']);
 const ART_U = new Set(['recruit','serf','scout','footman','bowman','knight','spy','scholar']);
-const artUrl = (kind0, team = PLAYER, kind = kind0 === 'king' ? 'knight' : kind0) => kind === 'village' ? 'assets/shared/villages/1tile/hamlet.png' : FIMG[HOUSES[team].faction]?.[kind] ? FIMG[HOUSES[team].faction][kind].src : kind === 'camel' ? (SIMG.dromedary?.src || camelURL()) : SIMG[kind] && (kind === 'ram' || kind === 'onager' || kind === 'trebuchet') ? SIMG[kind].src :   // (the painted engines stand in for a card)
+const artUrl = (kind0, team = PLAYER, kind = kind0 === 'king' ? 'knight' : kind0) => kind === 'village' ? 'assets/shared/villages/1tile/hamlet.png' : FIMG[HOUSES[team].faction]?.[kind] ? FIMG[HOUSES[team].faction][kind].src : kind === 'camel' ? ((SIMG[packOf(team).sprite] || SIMG.dromedary)?.src || camelURL()) : SIMG[kind] && (kind === 'ram' || kind === 'onager' || kind === 'trebuchet') ? SIMG[kind].src :   // (the painted engines stand in for a card)
    ART_U.has(kind) ? `assets/ui/units/${kind}.png` : ART_B.has(kind) ? `assets/ui/buildings/${kind}.png` : null;
 let _camel = null;
 function camelURL() { try { return (_camel ||= camelSprite(0).toDataURL()); } catch { return null; } }
@@ -623,8 +623,8 @@ export class UI {
     if (camels.length) {   // every loop and what it earns (T80)
       html += `<div class="lsec">Routes <small>(coin a lap, the last ${ROUTE.book})</small></div>`;
       for (const u of camels) {
-        const r = u.route, h = r.hist || [], laps = h.length ? h.map((l) => Math.floor(l.coin)).join(' · ') : 'first lap';
-        html += `<div class="prow${r.dry ? ' idle' : ''}${this.sel.type === 'units' && this.sel.ids?.length === 1 && this.sel.ids[0] === u.id ? ' on' : ''}" data-act="ledcamel" data-id="${u.id}" ${tip(`<b>${esc(u.name || 'Camel')}</b><br>${r.stops.length} market${r.stops.length > 1 ? 's' : ''} on its loop, ${r.laps || 0} laps, +${Math.floor(r.earned)} coin in all.${r.dry ? `<br>Dry: ${esc(r.dry)}.` : ''}<br>Click to select it and go there.`)}><span class="pname">${dot('gold')} ${esc((u.name || 'Camel').split(' ')[0])} <small>${r.stops.length}</small></span><span class="pq">${r.dry ? '<b class="pidle">dry</b> ' : ''}${laps}</span></div>`;
+        const r = u.route, h = r.hist || [], laps = h.length ? h.map((l) => Math.floor(l.coin)).join(' · ') : 'first lap', bt = r.dry ? this.bestLoopTip(u) : null;   // (T87)
+        html += `<div class="prow${r.dry ? ' idle' : ''}${this.sel.type === 'units' && this.sel.ids?.length === 1 && this.sel.ids[0] === u.id ? ' on' : ''}" data-act="ledcamel" data-id="${u.id}" ${tip(`<b>${esc(u.name || 'Camel')}</b><br>${r.stops.length} market${r.stops.length > 1 ? 's' : ''} on its loop, ${r.laps || 0} laps, +${Math.floor(r.earned)} coin in all.${r.dry ? `<br>Dry: ${esc(r.dry)}.` : ''}<br>Click to select it and go there.`)}><span class="pname">${dot('gold')} ${esc((u.name || 'Camel').split(' ')[0])} <small>${r.stops.length}</small></span><span class="pq">${r.dry ? '<b class="pidle">dry</b> ' : ''}${laps}${bt ? `<button class="mini${bt.off ? ' off' : ''}" data-act="routebest" data-id="${u.id}" data-tip="${encodeURIComponent(bt.tip)}">⟳ best</button>` : ''}</span></div>`;
       }
     }
     const st = stores(g, PLAYER);
@@ -752,6 +752,13 @@ export class UI {
       case 'routeauto': {
         const ids = this.selUnits().filter((x) => x.kind === 'camel').map((x) => x.id);
         if (ids.length && !this.host.send({ type: 'routeauto', ids, mode: d.mode })) this.toast(g.diploNote || 'No loop is possible yet.', 'warn');
+        break;
+      }
+      case 'routebest': {   // T87: from the camel's card (the selection) or its ledger row (data-id)
+        const ids = d.id ? [+d.id] : this.selUnits().filter((x) => x.kind === 'camel').map((x) => x.id);
+        if (!ids.length) break;
+        if (!this.host.send({ type: 'routebest', ids })) this.toast(g.diploNote || 'Nothing better is on offer today.', 'warn');
+        this.sigLedger = '';
         break;
       }
       case 'routestop': {
@@ -1635,6 +1642,7 @@ export class UI {
       if (single) {
         const dest = circ[r.i], leg = r.leg && r.leg.to === dest?.id ? r.leg : null;
         html += this.routeBook(r);
+        if (r.dry) html += `<div class="cgrid c4">${this.bestLoopBtn(u)}</div>`;   // T87
         html += `<div class="hint">${r.laps || 0} laps, <b>+${Math.floor(r.earned)} coin</b> from trade. ${u.task.stage === 'dwell' ? 'Trading at the market.' : `On its way to <b>${dest ? esc(g.stopName(dest)) : 'a market'}</b>.`} ${leg && leg.n >= 1 ? `Carrying ${esc(kinds(leg.items))}${leg.profit >= 1 ? `, about +${Math.round(leg.profit)} coin` : ''}.` : 'Nothing worth carrying on this leg yet; it keeps walking the loop and will pick up goods as shelves fill.'}</div>`;
       }
     }
@@ -1648,6 +1656,18 @@ export class UI {
     const mix = (m) => Object.entries(m || {}).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, n]) => `${n} ${GOOD_LABEL[k].toLowerCase()}`).join(', ');
     const laps = h.map((l) => `<b class="${l.coin < ROUTE.dry ? 'pidle' : 'lup'}">+${Math.floor(l.coin)}</b>`).join(' · '), last = h[h.length - 1];
     return `<div class="hint routebook${r.dry ? ' dry' : ''}" data-tip="${encodeURIComponent(`<b>The route's book</b><br>Coin earned on each of the last ${h.length} lap${h.length > 1 ? 's' : ''} (home, every stop, home again), oldest first.${last.goods ? `<br>Last lap moved ${last.goods} goods: ${mix(last.mix)}.` : ''}`)}">Last laps: ${laps} coin${last.goods ? `, ${last.goods} goods the last` : ''}.${r.dry ? ` <b class="pidle">Dry: ${esc(r.dry)}.</b>` : ''}</div>`;
+  }
+  // Try the best loop (T87): the loop the rivals' treasurer would choose for this dry camel today, quoted in the tooltip, or why not
+  bestLoopTip(u) {
+    const g = this.game, wait = ROUTE.reroute - (g.time - (u.rerouteAt ?? -1e9));
+    if (wait > 0) return { off: true, sub: `again in ${Math.ceil(wait)} s`, tip: `<b>Try the best loop</b><br>Weighed ${Math.round(ROUTE.reroute - wait)} s ago; shelves and purses move slowly, so it can be weighed again in ${Math.ceil(wait)} s.` };
+    const b = g.bestLoop(u), now = `This loop quotes about +${Math.floor(b.cur)} coin a lap today.`;
+    if (!b.stops) return { off: false, sub: 'nothing better yet', tip: `<b>Try the best loop</b><br>${now}<br>Nothing better today: ${esc(b.why)}.` };
+    return { off: false, sub: `+${Math.floor(b.q)} a lap`, tip: `<b>Try the best loop</b><br>${now}<br>Best today: <b>${esc(g.loopName(b.stops, u.team))}</b>, about <b>+${Math.floor(b.q)} coin a lap</b> by the same quotes the camel loads by.<br>The rival treasurers make the same choice for their dry loops.` };
+  }
+  bestLoopBtn(u) {
+    const o = this.bestLoopTip(u);
+    return this.btn('routebest', { glyph: '⟳', art: 'coin', name: 'Try the best loop', sub: o.sub, off: o.off, tip: o.tip });
   }
   pullText(v) {
     const g = this.game, pulls = g.pullsFor(v);

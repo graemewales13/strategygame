@@ -5,7 +5,7 @@
 // hides when none stand idle, a serf going idle sounds the chime once (counted by stubbing it), and Options has the chime's switch.
 // And (T53): a starving village is listed under Hungry villages, a click selects it, its Send grain button fills its store. A second
 // screenshot path takes the field with the village card. And (T80): a looping camel's Routes row (dry), a click selects it, its card
-// shows the last laps and why it is dry; a third screenshot path takes that.
+// shows the last laps and why it is dry, and (T87) Try the best loop on both; a third screenshot path takes that.
 const { chromium } = require('playwright');
 (async () => {
   const b = await chromium.launch(); const p = await b.newPage({ viewport: { width: 1366, height: 768 } });
@@ -78,10 +78,19 @@ const { chromium } = require('playwright');
   await p.keyboard.press('Escape'); await p.mouse.move(683, 300); await p.keyboard.press('l'); await p.waitForTimeout(1300);
   const row = p.locator(`#ledgerPanel .prow[data-act="ledcamel"][data-id="${cid}"]`);
   want(await row.count() === 1 && /Routes/.test(await p.locator('#ledgerPanel').textContent()) && /dry/.test(await row.textContent()), 'the ledger lists the camel\'s route, marked dry (T80)');
-  if (await row.count()) { await row.click(); await p.waitForTimeout(600); }
+  want(await row.locator('button[data-act="routebest"]').count() === 1, 'a dry route row offers Try the best loop (T87)');
+  if (await row.count()) { await row.click({ position: { x: 12, y: 6 } }); await p.waitForTimeout(600); }
   want(await p.evaluate((id) => { const u = window.__seven.ui.selUnits(); return u.length === 1 && u[0].id === id; }, cid), 'a click on the route row selects the camel');
   const card = (await p.locator('#cmdPanel').textContent()).replace(/\s+/g, ' ');
   want(/Last laps: \+0 · \+0 · \+0 coin/.test(card) && /Dry: your markets have nothing to send/.test(card), 'the camel card shows its last laps and why it is dry: ' + card.slice(0, 160));
+  const face = await p.evaluate(() => { const i = document.querySelector('#selPanel img.portrait'); return { src: i ? i.getAttribute('src') : '', text: document.getElementById('selPanel').textContent }; });
+  const pk = /Donkey/.test(face.text) ? 'donkey' : /Bactrian/.test(face.text) ? 'bactrian' : 'dromedary';
+  want(face.src.includes(pk), `the card shows the house's own pack animal (${pk}), as the field does (T-170): ${face.src}`);
+  const tb = p.locator('#cmdPanel .cbtn[data-act="routebest"]');
+  want(await tb.count() === 1 && /\+\d+ coin a lap today/.test(decodeURIComponent(await tb.getAttribute('data-tip'))), 'the dry camel\'s card has Try the best loop with today\'s quote (T87)');
+  const cbx = await p.locator('#cmdPanel').boundingBox(); want(!!cbx && cbx.y + cbx.height <= 768, 'the dry camel card fits 1366x768');
+  if (await tb.count()) { await tb.click(); await p.waitForTimeout(500); }
+  want(await p.evaluate((id) => window.__seven.game.byId.get(id).rerouteAt !== undefined, cid), 'a click weighs the loop (the try is spent, as a rival\'s)');
   const lb2 = await p.locator('#ledgerPanel').boundingBox(); want(!!lb2 && lb2.y + lb2.height <= 768, 'the ledger with Routes fits 1366x768');
   if (process.argv[4]) await p.screenshot({ path: process.argv[4] });
   console.log('errors', JSON.stringify(errs)); await b.close(); process.exit(errs.length ? 1 : 0);

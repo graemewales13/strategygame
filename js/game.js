@@ -683,6 +683,7 @@ export class Game {
       case 'route': return this.cmdRoute(mine(), this.byId.get(it.targetId), it.want);
       case 'stoproute': return this.stopRoute(mine());
       case 'routeauto': return this.cmdRouteAuto(mine(), it.mode);
+      case 'routebest': return this.cmdRouteBest(mine());   // T87
       case 'draft': return this.draft(team, it.villageId, it.n || 1, it.role || 'serf') > 0;
       case 'sell': return this.sellGoods(team, it.marketId, it.good, it.amount) > 0;
       case 'attack':
@@ -3085,23 +3086,56 @@ export class Game {
     if (!r || !r.dry || u.hp <= 0 || u.kind !== 'camel') return false;
     if (this.time - (u.rerouteAt ?? -1e9) < ROUTE.reroute) return false;
     u.rerouteAt = this.time;
-    const team = u.team, home = this.routeHome(u); if (!home) return false;
-    const key = (ids) => ids.slice().sort((a, b) => a - b).join(','), cur = key(r.stops);
+    const best = this.bestLoop(u); if (!best.stops) return false;
+    this.setLoop(u, this.routeHome(u), best.stops);
+    u.rerouted = (u.rerouted || 0) + 1;
+    return true;
+  }
+  // the loop rerouteDry would choose for this camel today, with nothing changed: { stops, q, cur } or { why, cur } (shared by the rivals'
+  // treasurer and the player's Try the best loop, T87, so both judge by the same quotes)
+  bestLoop(u) {
+    const r = u.route, team = u.team, home = this.routeHome(u);
+    if (!home) return { why: 'A route starts at one of your markets: raise a market first.', cur: 0 };
+    const stops = r?.stops || [], key = (ids) => ids.slice().sort((a, b) => a - b).join(','), curQ = this.loopQuote(team, home, stops);
     const plans = [];
     for (const mode of ['own', 'partners']) { const p = this.autoStops(team, home, mode); if (p.stops) plans.push(p.stops); }
     const single = this.buildings.filter((b) => b.kind === 'market' && b.team !== team && b.built >= 1 && b.hp > 0 && this.canDeal(team, b).ok && Math.hypot(b.x - home.x, b.y - home.y) < this.routeReach());
     for (const b of single) plans.push([b.id]);
-    let best = null, bs = Math.max(ROUTE.dry, this.loopQuote(team, home, r.stops) + 0.5);
-    const seen = new Set([cur]);
+    let best = null, bs = Math.max(ROUTE.dry, curQ + 0.5);
+    const seen = new Set([key(stops)]);
     for (const ids of plans) {
       const k = key(ids); if (seen.has(k)) continue; seen.add(k);
       const q = this.loopQuote(team, home, ids);
       if (q > bs) { bs = q; best = ids; }
     }
-    if (!best) return false;
-    this.setLoop(u, home, best);
+    if (!best) return { why: plans.length ? `no other loop from its home market quotes ${Math.floor(Math.max(ROUTE.dry, curQ + 0.5))} coin a lap or more` : 'no other market is open to it: raise a second market or open trade with a house', cur: curQ };
+    return { stops: best, q: bs, cur: curQ };
+  }
+  // the player's half of T86 (T87): a dry camel is given the loop the rivals' treasurer would give it, under the same cooldown; refused
+  // with the reason when the loop is not dry, was tried lately, or nothing beats it today (the try still counts, as the rivals' does)
+  cmdRouteBest(units, quiet = false) {
+    const u = units.find((x) => x.kind === 'camel' && x.hp > 0 && x.route?.dry) || units.find((x) => x.kind === 'camel' && x.hp > 0);
+    if (!u) return false;
+    const team = u.team, say = (m) => { if (!quiet && team === PLAYER) this.log(team, m, 'warn'); this.diploNote = m; return false; };
+    const who = u.name || 'The camel';
+    if (!u.route?.dry) return say(`${who}'s loop is not dry: it has earned coin in its last ${ROUTE.book} laps.`);
+    const wait = ROUTE.reroute - (this.time - (u.rerouteAt ?? -1e9));
+    if (wait > 0) return say(`${who}'s loop was weighed ${Math.round(ROUTE.reroute - wait)} s ago: try again in ${Math.ceil(wait)} s, when shelves and purses have moved.`);
+    u.rerouteAt = this.time;
+    const best = this.bestLoop(u);
+    if (!best.stops) return say(`Nothing better for ${who} today: ${best.why}. It keeps walking its loop.`);
+    this.setLoop(u, this.routeHome(u), best.stops);
     u.rerouted = (u.rerouted || 0) + 1;
+    if (!quiet && team === PLAYER) this.log(team, `${who} now loops to ${this.loopName(best.stops, team)}: about +${Math.floor(best.q)} coin a lap today.`, 'good');
     return true;
+  }
+  // a loop's stops in words, for a message or a tooltip: "your 2 other markets and Aurelius's market"
+  loopName(stops, team) {
+    const ms = stops.map((id) => this.byId.get(id)).filter(Boolean), own = ms.filter((m) => m.team === team).length;
+    const others = [...new Set(ms.filter((m) => m.team !== team).map((m) => this.stopName(m)))];
+    const parts = []; if (own) parts.push(own > 1 ? `your ${own} other markets` : 'your other market');
+    if (others.length) parts.push(others.length > 2 ? `${others.length} partner markets` : others.join(' and '));
+    return parts.join(' and ') || 'no market';
   }
   // A camel with nothing to do never just stands there: once idle it goes back to work, round its own route, or round every market of its house,
   // or to the best treaty partners. Only a camel the player stopped or sent somewhere by hand stays put until given a route again.

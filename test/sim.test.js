@@ -525,6 +525,35 @@ test('caravan (T86): a rival re-routes a camel whose loop is dry to the loop tha
   g.players[0].routeT = 0; treasury(g, 1, g.players[1], g.seatOf(1), []); assert.equal(pc.rerouteAt, undefined, 'a rival reads only its own books');
 });
 
+test('caravan (T87): Try the best loop gives a dry player camel the loop the treasurer would choose, under the same cooldown, or says why not', () => {
+  const g = new Game({ seed: 9, houses: 3, ai: false, fog: false });
+  const mk = placeNear(g, 0, 'market'), m2 = placeNear(g, 0, 'market', 9, 20), pm = placeNear(g, 2, 'market');
+  g.known[0][2] = g.known[2][0] = true; g.rel[0][2] = g.rel[2][0] = 'trade';
+  mk.stock = { iron: 40 }; m2.stock = { iron: 40 }; pm.stock = {};
+  const camel = g.addUnit('camel', 0, mk.x + 2.5, mk.y + 2.5); camel.home = mk.id;
+  assert.equal(g.cmdRoute([camel], m2, 'gold'), true);
+  // not dry: refused with the reason, and the try is not spent
+  assert.equal(g.applyIntent({ type: 'routebest', team: 0, ids: [camel.id] }), false); assert.ok(/not dry/.test(g.diploNote), g.diploNote);
+  assert.equal(camel.rerouteAt, undefined);
+  // dry: the same judgement as the rivals' (bestLoop), named in the message with its quote
+  camel.route.dry = 'nothing on its shelves fetches more at the next stop';
+  const b = g.bestLoop(camel); assert.deepEqual(b.stops, [pm.id]); assert.ok(b.q > b.cur && b.q >= ROUTE.dry);
+  assert.equal(g.applyIntent({ type: 'routebest', team: 0, ids: [camel.id] }), true);
+  assert.deepEqual(camel.route.stops, [pm.id]); assert.equal(camel.route.dry ?? null, null); assert.equal(camel.rerouted, 1); assert.equal(camel.task.type, 'caravan');
+  assert.ok(g.events.some((m) => /now loops to .*market: about \+\d+ coin a lap/.test(m.text)), 'the message names the loop and its quote');
+  // dry again at once: the cooldown, said in seconds
+  camel.route.dry = 'test';
+  assert.equal(g.applyIntent({ type: 'routebest', team: 0, ids: [camel.id] }), false); assert.ok(/try again in \d+ s/.test(g.diploNote), g.diploNote);
+  // later, with every loop bare: nothing better, the try is spent and the loop runs on
+  g.time += ROUTE.reroute + 1; pm.stock = { iron: 80 }; mk.stock = {}; m2.stock = {};
+  const at = g.time;
+  assert.equal(g.applyIntent({ type: 'routebest', team: 0, ids: [camel.id] }), false); assert.ok(/Nothing better/.test(g.diploNote), g.diploNote);
+  assert.equal(camel.rerouteAt, at); assert.deepEqual(camel.route.stops, [pm.id]); assert.notEqual(camel.task.type, 'idle');
+  // another house's camel cannot be ordered
+  const rc = g.addUnit('camel', 1, mk.x, mk.y); rc.route = { stops: [pm.id], i: 0, want: 'gold', earned: 0, trips: 0, laps: 0, moved: false, dry: 'x' };
+  assert.equal(g.applyIntent({ type: 'routebest', team: 0, ids: [rc.id] }), false); assert.equal(rc.rerouteAt, undefined);
+});
+
 test('orders: any soldier or serf can attack a building by right-click; camels cannot; recruits become spies', () => {
   const g = new Game({ seed: 5, houses: 3, ai: false }); g.fogOn = false;
   const e = placeNear(g, 1, 'keep'), us = [g.addUnit('serf', 0, e.x - 5, e.y), g.addUnit('serf', 0, e.x - 5, e.y + 1), g.addUnit('camel', 0, e.x - 5, e.y + 2), g.addUnit('recruit', 0, e.x - 5, e.y + 3)];
