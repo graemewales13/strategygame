@@ -3,6 +3,7 @@ import { unlock, play, playAt, settings, setVolume, setMuted } from './audio.js'
 import { progress } from './objectives.js';
 import { dueTip, tipMemory, loadSeen, saveSeen, TIP_SHOW } from './tips.js';
 import { openLetter, letterKind } from './letters.js';
+import { noteMsg, msgRows, unreadMsgs, msgClock, MSG_FILTERS, MSG_KEEP } from './msglog.js';
 import { newBattle, battleWords, battlesOf, battleRow, BATTLE_SHOW, BATTLE_LIST } from './battle.js';
 import { warSides, warWords, pastWars } from './wars.js';
 import { seasonText } from './seasons.js';
@@ -67,6 +68,7 @@ export function allianceBar(g, t) {
 export class UI {
   constructor({ game, host, renderer, minimap, cfg }) {
     this.game = game; this.host = host; this.r = renderer; this.mini = minimap; this.cfg = cfg;
+    this.msgLog = []; this.msgRead = 0; this.sigLog = '';   // the message log (T88), afresh with each match in setGame
     this.sel = { type: 'none', ids: [], id: null };
     this.groups = {};
     this.placing = null; this.hoverTX = 0; this.hoverTY = 0;
@@ -89,7 +91,7 @@ export class UI {
     this.bind();
     this.buildMenu();
   }
-  setGame(game) { this.game = game; this.heard = null; this.mini.setGame(game); this.clearSel(); this.placing = null; this.setAmove(false); this.setPatrol(false); this.setFlare(false); this.endShown = false; this.sigCmd = this.sigSel = this.sigGroups = this.sigProd = this.sigLedger = ''; this.econHist = []; this.ledgerI = {}; this.idleSeen = null; this.idleChimeT = -Infinity; this.groups = {}; this.lastGroup = null; this.lastAuto = game.time; this.tutCam = null; this.tutCouncil = false; this.tutSerfs0 = game.units.filter((u) => u.team === PLAYER && u.kind === 'serf' && u.hp > 0).length; this.objKey = ''; this.objPrev = null; this.tipMem = tipMemory(); this.tipAt = this.tipLook = -1e9; this.hideTip(); this.batSeen = Math.max(0, ...(game.battleLog || []).map((r) => r.id)); this.batLook = -1e9; this.hideBattle(); $('end').classList.add('hidden'); }   // (a new or loaded match keeps no old groups: their ids would name other men; nor the old autosave clock; nor an armed attack-move or patrol, which ate the first click on the new field: T-091)
+  setGame(game) { this.game = game; this.heard = null; this.mini.setGame(game); this.clearSel(); this.placing = null; this.setAmove(false); this.setPatrol(false); this.setFlare(false); this.endShown = false; this.sigCmd = this.sigSel = this.sigGroups = this.sigProd = this.sigLedger = ''; this.econHist = []; this.ledgerI = {}; this.idleSeen = null; this.idleChimeT = -Infinity; this.groups = {}; this.lastGroup = null; this.lastAuto = game.time; this.tutCam = null; this.tutCouncil = false; this.tutSerfs0 = game.units.filter((u) => u.team === PLAYER && u.kind === 'serf' && u.hp > 0).length; this.objKey = ''; this.objPrev = null; this.tipMem = tipMemory(); this.tipAt = this.tipLook = -1e9; this.hideTip(); this.batSeen = Math.max(0, ...(game.battleLog || []).map((r) => r.id)); this.batLook = -1e9; this.hideBattle(); this.msgLog = []; this.msgRead = 0; this.sigLog = ''; $('end').classList.add('hidden'); }   // (a new or loaded match keeps no old groups: their ids would name other men; nor the old autosave clock; nor an armed attack-move or patrol, which ate the first click on the new field: T-091)
 
   // ------------------------------------------------------------ selection helpers
   isSelected(e) {
@@ -176,6 +178,12 @@ export class UI {
     if ($('btnProd')) $('btnProd').onclick = (e) => (e.shiftKey ? this.selectIdleProd() : this.toggleProd());   // (T40, T50)
     $('prodPanel').addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (b) this.onCmd({ ...b.dataset }); });
     if ($('btnLedger')) $('btnLedger').onclick = () => this.toggleLedger();   // (T51)
+    if ($('btnLog')) $('btnLog').onclick = () => this.toggleLog();   // (T88)
+    { // (as the ledger: a row pressed is remembered at the press, so a redraw under the pointer never eats the click)
+      const lp = $('logPanel'); let down = null;
+      lp.addEventListener('pointerdown', (e) => { const b = e.target.closest('[data-act]'); down = b ? { d: { ...b.dataset }, t: performance.now() } : null; });
+      lp.addEventListener('click', (e) => { const b = e.target.closest('[data-act]'), d = b ? { ...b.dataset } : down && performance.now() - down.t < 800 ? down.d : null; down = null; if (d) this.onLog(d); });
+    }
     { // a row pressed is remembered at the press: if the panel is redrawn before the button comes up, the click still reaches it (T-107)
       const lp = $('ledgerPanel'); let down = null;
       lp.addEventListener('pointerdown', (e) => { const b = e.target.closest('[data-act]'); down = b ? { d: { ...b.dataset }, t: performance.now() } : null; });
@@ -406,6 +414,7 @@ export class UI {
       case 'idleProd': this.selectIdleProd(); break;
       case 'production': this.toggleProd(); break;
       case 'ledger': this.toggleLedger(); break;
+      case 'msglog': this.toggleLog(); break;
       case 'bell': this.ringBell(); break;
       case 'flare': this.setFlare(!this.flareArm); break;
       case 'warcry': this.warCry(); break;
@@ -432,6 +441,7 @@ export class UI {
     if ($('btnSpeed')) $('btnSpeed').title = `Game speed (${kn('slower')} slower, ${kn('faster')} faster)`;
     if ($('btnProd')) $('btnProd').title = `Production overview (${kn('production')}): every queue, the research and idle training buildings; Shift-click or ${kn('idleProd')}: the next idle one`;
     if ($('btnLedger')) $('btnLedger').title = `Economy ledger (${kn('ledger')}): who works at what, each mine's crew, how every good moves a minute, what each market and warehouse holds`;
+    if ($('btnLog')) $('btnLog').title = this.logTitle();
     if ($('btnBell')) $('btnBell').title = `Town bell (${kn('bell')}): your serfs run into the nearest keep, tower, barracks or village; ring again to send them back to work`;
     this.sigCmd = ''; if ($('kGrid')) $('kGrid').checked = this.gridKeys;
     if ($('mKeysHint')) $('mKeysHint').textContent = `Right-click to move, gather, sack, infiltrate. Drag to select. ${this.gridKeys ? 'The arrows pan (Grid keys are on: the command card answers to Q W E R / A S D F / Z X C V).' : `${['panUp', 'panLeft', 'panDown', 'panRight'].map(kn).join('')} or the arrows pan.`} ${kn('campaign')} opens the campaign map. ${kn('alert')} jumps to where you are under attack. Esc returns here.`;
@@ -459,6 +469,7 @@ export class UI {
   onEsc() {
     if (this.prodOpen) return this.toggleProd(false);
     if (this.ledgerOpen) return this.toggleLedger(false);
+    if (this.logOpen) return this.toggleLog(false);
     if (this.councilOpen) { this.councilOpen = false; $('council').classList.add('hidden'); return; }
     if (this.placing) { this.placing = null; $('game').classList.remove('placing'); return; }
     if (this.campaignOpen) return this.closeCampaign();
@@ -506,7 +517,7 @@ export class UI {
   }
   showBuilding(id) { const b = this.game.byId.get(id); if (!b || b.hp <= 0) return; this.sel = { type: 'building', ids: [], id: b.id }; this.r.centerOn(b.x, b.y); }
   // U (or the Prod button): every queue, Repeat and the research in one panel, idle training buildings first (T40, as in AoE IV)
-  toggleProd(open = !this.prodOpen) { if (open && this.ledgerOpen) this.toggleLedger(false); this.prodOpen = open; this.sigProd = ''; $('prodPanel').classList.toggle('hidden', !open); this.renderProd(); }
+  toggleProd(open = !this.prodOpen) { if (open && this.ledgerOpen) this.toggleLedger(false); if (open && this.logOpen) this.toggleLog(false); this.prodOpen = open; this.sigProd = ''; $('prodPanel').classList.toggle('hidden', !open); this.renderProd(); }
   prodHtml() {
     const g = this.game, rows = productionRows(g, PLAYER), res = researchRow(g, PLAYER), idle = rows.filter((r) => r.idle).length;
     const bar = (p) => `<span class="pbar"><span style="width:${Math.round(p * 100)}%"></span></span>`;
@@ -581,7 +592,37 @@ export class UI {
     if (html !== this.sigProd) { this.sigProd = html; const el = $('prodPanel'), top = el.scrollTop; el.innerHTML = html; el.scrollTop = top; }
   }
   // L (or the Ledger button): the economy in one panel (T51, as AoE IV's economic panel): serfs by work, mine crews, goods a minute, stores
-  toggleLedger(open = !this.ledgerOpen) { if (open && this.prodOpen) this.toggleProd(false); this.ledgerOpen = open; this.sigLedger = ''; $('ledgerPanel').classList.toggle('hidden', !open); this.renderLedger(); }
+  // the message log (T88): every message of the house in one panel, since the toasts fade in seconds; the same corner as the ledger
+  toggleLog(open = !this.logOpen) { if (open && this.prodOpen) this.toggleProd(false); if (open && this.ledgerOpen) this.toggleLedger(false); if (open && !this.logOpen) this.msgSeenAt = this.msgRead ?? 0;   // (rows that came while the log was shut stay marked new while it is open)
+    this.logOpen = open; this.sigLog = ''; $('logPanel').classList.toggle('hidden', !open); this.renderLog(); }
+  logTitle(n = 0) { return `Message log (${keyName(this.kmap.msglog)}): the last ${MSG_KEEP} messages of your house, newest first; click one that names a place to go there${n ? `: ${n} alarm${n === 1 ? '' : 's'} or warning${n === 1 ? '' : 's'} unread` : ''}`; }
+  onLog(d) {
+    if (d.act === 'logclose') return this.toggleLog(false);
+    if (d.act === 'logfil') { this.logFilter = d.f; this.sigLog = ''; return this.renderLog(); }
+    if (d.act === 'loggo') { const m = this.msgLog.find((x) => x.id === +d.id); if (m?.at) { this.r.centerOn(m.at.x, m.at.y); this.pings.push({ x: m.at.x, y: m.at.y, age: 0 }); } }
+  }
+  logHtml() {
+    const f = this.logFilter || 'all', rows = msgRows(this.msgLog, f);
+    const mark = { war: 'alarm', bad: 'alarm', warn: 'msgwarn', good: 'msggood', news: 'msgnews' };   // (the alarm horn is painted; the other three are asked for, ARTREQUIREMENTS priority 47, a coloured edge until then)
+    let html = `<div class="phead"><b>Messages</b><span>${this.msgLog.length ? `the last ${this.msgLog.length} · the game's clock` : ''}</span><button class="dx" data-act="logclose" title="Close (Esc)">×</button></div>`;
+    html += `<div class="lfil">${MSG_FILTERS.map((x) => `<button class="${x.id === f ? 'on' : ''}" data-act="logfil" data-f="${x.id}">${x.label}</button>`).join('')}</div>`;
+    if (!rows.length) html += `<div class="hint">${this.msgLog.length ? 'None of this kind yet.' : 'Nothing yet. Every message of your house is kept here: wars, alarms, warnings, good news and the news of the valley.'}</div>`;
+    for (const m of rows) {
+      const src = mark[m.kind] && uiArt('marks', mark[m.kind]), ico = src ? `<img class="ico" src="${src}" alt="">` : '';
+      html += `<div class="lrow ${m.kind}${m.id > this.msgSeenAt ? ' new' : ''}${m.at ? ' go' : ''}" ${m.at ? `data-act="loggo" data-id="${m.id}" title="Go there"` : ''}><span class="lt">${msgClock(m.t)}</span><span class="lx">${ico}${esc(m.text)}${m.n > 1 ? ` <b>x${m.n}</b>` : ''}</span>${m.at ? '<span class="lgo">›</span>' : ''}</div>`;
+    }
+    return html;
+  }
+  renderLog() {
+    const n = this.logOpen ? 0 : unreadMsgs(this.msgLog, this.msgRead), badge = $('logUnread');
+    if (badge) { const t = n ? String(Math.min(n, 99)) : ''; if (badge.textContent !== t) { badge.textContent = t; badge.classList.toggle('hidden', !n); const tip = this.logTitle(n); if ($('btnLog').title !== tip) $('btnLog').title = tip; } }
+    if (!this.logOpen) return;
+    const last = this.msgLog[this.msgLog.length - 1];
+    this.msgRead = last?.id || 0;
+    const html = this.logHtml();
+    if (html !== this.sigLog) { this.sigLog = html; $('logPanel').innerHTML = html; }
+  }
+  toggleLedger(open = !this.ledgerOpen) { if (open && this.prodOpen) this.toggleProd(false); if (open && this.logOpen) this.toggleLog(false); this.ledgerOpen = open; this.sigLedger = ''; $('ledgerPanel').classList.toggle('hidden', !open); this.renderLedger(); }
   ledgerHtml() {
     const g = this.game, p = g.players[PLAYER], lab = labour(g, PLAYER), rates = netRates(this.econHist, g, PLAYER), coin = coinBySource(g, PLAYER);
     const tip = (t) => `data-tip="${encodeURIComponent(t)}"`, num = (v) => `${v >= 0 ? '+' : '−'}${Math.abs(v) >= 10 ? Math.round(Math.abs(v)) : Math.abs(v).toFixed(1)}`;
@@ -1028,6 +1069,7 @@ export class UI {
     // events -> toasts
     // news of other houses is one quiet line (its first sentence) so it never crowds out what happens to you; a war on you sounds the horn
     for (const ev of g.events.splice(0)) {
+      if (ev.team === PLAYER || ev.team === -1) noteMsg(this.msgLog, g, PLAYER, ev);   // (T88: kept in full, though the news toast shows its first sentence)
       if (ev.team === PLAYER) { this.toast(ev.text, ev.kind); if (ev.kind === 'war') play('alarm'); }
       else if (ev.team === -1) this.toast(ev.text.split(/(?<=[.!])\s/)[0], 'news');
     }
@@ -1035,7 +1077,7 @@ export class UI {
     g.sfxOn = true; g.dmgNums = this.dmgNums; for (const s of g.sfxQ.splice(0)) playAt(s.name, s.x, s.y, this.r.cam);
     this.hudT -= dt;
     // (not while a button is held down: a panel rebuilt under the pointer loses the click)
-    if (this.hudT <= 0 && !this.uiHold) { this.hudT = 0.12; this.autoSave(); this.renderOffers(); this.renderCouncil(); this.renderTop(); this.renderSel(); this.renderCmd(); this.renderGroups(); this.renderProd(); this.renderIdle(); this.renderTip(); this.renderBattle(); this.renderLedger(); if (this.diploOpen != null) this.renderDiplo(); }
+    if (this.hudT <= 0 && !this.uiHold) { this.hudT = 0.12; this.autoSave(); this.renderOffers(); this.renderCouncil(); this.renderTop(); this.renderSel(); this.renderCmd(); this.renderGroups(); this.renderProd(); this.renderIdle(); this.renderLog(); this.renderTip(); this.renderBattle(); this.renderLedger(); if (this.diploOpen != null) this.renderDiplo(); }
     if (g.outcome && !this.endShown) this.showEnd();
     if (this.campaignOpen) { this.campT = (this.campT || 0) - dt; if (this.campT <= 0) { this.campT = 0.15; this.drawCampaign(); } }
   }

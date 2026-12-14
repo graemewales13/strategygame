@@ -142,14 +142,14 @@ export class Game {
   }
 
   nid() { return this.nextId++; }
-  log(team, text, kind = 'info') {
+  log(team, text, kind = 'info', at = null) {   // (at: the spot the message is about, for the Log panel's click: T88)
     if (team === PLAYER) text = packWords(text, PLAYER);   // (a donkey is a donkey to the house that keeps donkeys)
     // the same line twice within a few seconds is one line (orders re-issued every tick would otherwise flood the feed)
     this._lastLog ||= new Map();
     const last = this._lastLog.get(text);
     if (last !== undefined && this.time - last < 6) return;
     this._lastLog.set(text, this.time);
-    this.events.push({ t: this.time, team, text, kind });
+    this.events.push({ t: this.time, team, text, kind, ...(at ? { at: { x: at.x, y: at.y } } : {}) });
   }
 
   // Seeded chance, its state saved with the game, so the same seed and the same orders always play out the same (T05). `rnd` names people
@@ -996,7 +996,7 @@ export class Game {
       r.left -= dt; if (r.left > 0) continue;
       p.raising = null; (b.works ||= {})[r.k] = 1; p.worksRaised = (p.worksRaised || 0) + 1;
       if (r.k === 'wall') { const f = b.hp / b.maxHp; b.maxHp = Math.round(b.maxHp * w.hp); b.hp = b.maxHp * f; }
-      if (p.team === PLAYER) { this.log(PLAYER, `The ${w.label} stands at your keep: ${this.workDoes(r.k)}.`, 'good'); this.sfx('fanfare', b.x, b.y); }
+      if (p.team === PLAYER) { this.log(PLAYER, `The ${w.label} stands at your keep: ${this.workDoes(r.k)}.`, 'good', b); this.sfx('fanfare', b.x, b.y); }
       else if (this.known[PLAYER]?.[p.team]) this.log(-1, `${p.name} has raised a ${w.label}.`, 'info');
     }
   }
@@ -1222,8 +1222,8 @@ export class Game {
       if (c.built < 1) c.built = Math.min(1, c.built + dt / CAMP.raise);
     }
     for (const c of this.camps) if (c.gone) {
-      if (c.team === PLAYER) this.log(PLAYER, c.gone === 'burnt' ? `${this.players[c.by]?.name || 'A foe'} burnt one of your camps: none of your men stood by it.` : `A camp of yours was struck: none of your men had stood by it for ${CAMP.keep} s.`, c.gone === 'burnt' ? 'bad' : 'info');
-      else if (c.gone === 'burnt' && c.by === PLAYER) this.log(PLAYER, `Your men burnt a camp of ${this.players[c.team]?.name || 'a foe'}.`, 'good');
+      if (c.team === PLAYER) this.log(PLAYER, c.gone === 'burnt' ? `${this.players[c.by]?.name || 'A foe'} burnt one of your camps: none of your men stood by it.` : `A camp of yours was struck: none of your men had stood by it for ${CAMP.keep} s.`, c.gone === 'burnt' ? 'bad' : 'info', c);
+      else if (c.gone === 'burnt' && c.by === PLAYER) this.log(PLAYER, `Your men burnt a camp of ${this.players[c.team]?.name || 'a foe'}.`, 'good', c);
     }
     this.camps = this.camps.filter((c) => !c.gone);
     for (const u of this.units) {   // the idle mend in a finished camp (with or without Medicine)
@@ -3268,7 +3268,7 @@ export class Game {
     if (!dry) { r.dry = null; return; }
     if (r.dry) return;
     r.dry = this.routeWhy(u, r);
-    if (u.team === PLAYER) this.log(PLAYER, `${u.name || 'A camel'}'s route has earned nothing for ${ROUTE.book} laps: ${r.dry}.`, 'warn');
+    if (u.team === PLAYER) this.log(PLAYER, `${u.name || 'A camel'}'s route has earned nothing for ${ROUTE.book} laps: ${r.dry}.`, 'warn', u);
   }
   // why a route earns nothing, in the player's words
   routeWhy(u, r) {
@@ -4310,7 +4310,7 @@ export class Game {
     p.heirs -= 1; p.heirAt = this.time + KING.heir; p.leaderless = true;
     for (const v of this.villages) if (v.owner === k.team) v.loyalty = Math.max(0, v.loyalty - KING.loyaltyHit);
     if (by) this.award(by, KING.killXp);
-    this.log(k.team === PLAYER || byTeam === PLAYER ? PLAYER : -1, k.team === PLAYER ? `Your ${k.title} ${shortName(k.name)} has fallen! Your soldiers lose heart until ${p.nextHeir ? `${shortName(p.nextHeir.name)} the ${HEIR.traits[p.nextHeir.trait].label.toLowerCase()} is crowned` : 'an heir rises'} (${p.heirs} heir${p.heirs === 1 ? '' : 's'} left after this one${p.heirs ? '' : ': guard the last of your line'}).` : `${k.title} ${shortName(k.name)} of ${HOUSES[k.team].short} has fallen!`, k.team === PLAYER ? 'bad' : 'good');
+    this.log(k.team === PLAYER || byTeam === PLAYER ? PLAYER : -1, k.team === PLAYER ? `Your ${k.title} ${shortName(k.name)} has fallen! Your soldiers lose heart until ${p.nextHeir ? `${shortName(p.nextHeir.name)} the ${HEIR.traits[p.nextHeir.trait].label.toLowerCase()} is crowned` : 'an heir rises'} (${p.heirs} heir${p.heirs === 1 ? '' : 's'} left after this one${p.heirs ? '' : ': guard the last of your line'}).` : `${k.title} ${shortName(k.name)} of ${HOUSES[k.team].short} has fallen!`, k.team === PLAYER ? 'bad' : 'good', k);
     if (this.opinionShift && byTeam >= 0 && byTeam !== k.team) { this.opinionShift(k.team, byTeam, -40, 'slew your king'); dip.wronged(this, k.team, byTeam, 'slew our king'); }
   }
 
@@ -4370,8 +4370,8 @@ export class Game {
       if (this.sfxOn && this.fx.length < 30) this.fx.push({ x: t.x, y: t.y, kind: t.type === 'building' ? 'collapse' : 'poof', size: t.size || 1, born: this.time });
       if (this.sfxOn && t.type === 'building' && t.built >= 1 && t.team >= 0) this.fx.push({ x: t.x, y: t.y, tx: t.tx, ty: t.ty, size: t.size, kind: 'ruin', ruin: t.kind, team: t.team, born: this.time, pv: t.team === PLAYER || this.seesFoot(PLAYER, t) });   // drawn only where the people have ruin art
       if (t.type === 'building') {
-        if (t.team === PLAYER) this.log(PLAYER, `Your ${BUILDINGS[t.kind].label} is destroyed!`, 'bad');
-        else if (byTeam === PLAYER) this.log(PLAYER, `${HOUSES[t.team].short} ${BUILDINGS[t.kind].label} destroyed.`, 'good');
+        if (t.team === PLAYER) this.log(PLAYER, `Your ${BUILDINGS[t.kind].label} is destroyed!`, 'bad', t);
+        else if (byTeam === PLAYER) this.log(PLAYER, `${HOUSES[t.team].short} ${BUILDINGS[t.kind].label} destroyed.`, 'good', t);
       }
       return;
     }
@@ -4387,12 +4387,12 @@ export class Game {
       if (this.time - (this._kingAlertT ?? -99) <= 8) return;
       this._kingAlertT = this.alertT[PLAYER] = this.time;
       const left = this.players[PLAYER].heirs ?? KING.heirs;
-      this.log(PLAYER, `Your ${t.title || 'King'} is under attack! ${left ? `${left} heir${left > 1 ? 's' : ''} left` : 'He is the last of your line: if he dies, your house falls'}. Get him inside a keep or your village.`, 'bad'); this.sfx('alarm', t.x, t.y);
+      this.log(PLAYER, `Your ${t.title || 'King'} is under attack! ${left ? `${left} heir${left > 1 ? 's' : ''} left` : 'He is the last of your line: if he dies, your house falls'}. Get him inside a keep or your village.`, 'bad', t); this.sfx('alarm', t.x, t.y);
       return;
     }
     if (this.time - this.alertT[PLAYER] <= 8) return;
     this.alertT[PLAYER] = this.time;
-    this.log(PLAYER, t.type === 'village' ? `Your village of ${t.name} is under attack!` : `Your ${t.type === 'unit' ? UNITS[t.kind].label : BUILDINGS[t.kind].label} is under attack!`, 'bad'); this.sfx('alarm', t.x, t.y);
+    this.log(PLAYER, t.type === 'village' ? `Your village of ${t.name} is under attack!` : `Your ${t.type === 'unit' ? UNITS[t.kind].label : BUILDINGS[t.kind].label} is under attack!`, 'bad', t); this.sfx('alarm', t.x, t.y);
   }
 
   // Something of ours is being hit: every idle soldier within DEFEND_R squares of it turns on the attacker (or the nearest foe), so a town is never watched burning.

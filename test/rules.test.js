@@ -22,6 +22,7 @@ import { KEY_ACTIONS, defaultKeys, loadKeys, saveKeys, rebind, actionOf, keyName
 import { groupUnits, groupRow, cleanGroups } from '../js/groups.js';
 import { seasonText } from '../js/seasons.js';
 import { openLetter, letterKind } from '../js/letters.js';
+import { noteMsg, msgRows, msgSpot, unreadMsgs, msgClock, MSG_KEEP, MSG_FILTERS } from '../js/msglog.js';
 import { productionRows, idleProduction, researchRow, IDLE_KINDS } from '../js/production.js';
 import { labour, idleSerfs, idleChime, stores, noteStock, netRates, coinBySource, jobOf, JOBS } from '../js/economy.js';
 import { IDLE_ALERT, ROUTE, COUNTER, COUNTER_AI, counterOf, counterWords, ARMY_SEEN, answerTo } from '../js/config.js';
@@ -3598,4 +3599,46 @@ test('a house whose ground is gathered bare reaches for timber (T-164): with not
   assert.equal(reachForWork(g, team, p, seat, serfs, 110), false, 'once every 30 s, and not while a site rises');
   site.built = 1; site.hp = site.maxHp; g.recomputeWalk();
   assert.ok(g.nearestNode(seat.x, seat.y, 'wood', 1e9, team), 'the stand is now its ground');
+});
+
+test('the message log (T88): every message of the house is kept, the last MSG_KEEP, newest first, by kind; an alarm points where it happened; news only where the house sees; unread counts the loud ones', () => {
+  const g = new Game({ seed: 8, houses: 3, ai: false, size: MAP_SIZES.small });
+  const log = [];
+  for (const ev of g.events.splice(0)) noteMsg(log, g, PLAYER, ev);
+  assert.equal(log.length, 1, 'the opening line is kept'); assert.equal(log[0].kind, 'info');
+  // an attack on the home village: the game gives the spot, the log keeps it
+  const home = g.villages.find((v) => v.owner === PLAYER), foe = g.units.find((u) => u.team === 1);
+  g.time = 30; g.alertPlayer(home, 1);
+  const ev = g.events.find((e) => /under attack/.test(e.text)); assert.ok(ev && ev.at, 'the alarm carries its spot');
+  for (const e of g.events.splice(0)) noteMsg(log, g, PLAYER, e);
+  const m = log.find((x) => /under attack/.test(x.text));
+  assert.equal(m.kind, 'bad'); assert.deepEqual(m.at, { x: home.x, y: home.y });
+  // a line that names a village the house knows points there; one it has never seen does not
+  const far = g.villages.filter((v) => v.owner !== PLAYER && !g.wasSeen(PLAYER, v.x, v.y))[0];
+  assert.ok(far, 'an unseen village');
+  assert.deepEqual(msgSpot(g, PLAYER, { team: PLAYER, text: `Folk of ${home.name} grumble.` }), { x: home.x, y: home.y });
+  assert.equal(msgSpot(g, PLAYER, { team: -1, text: `${far.name} is taken.` }), null, 'fog-honest: an unseen village gives no spot');
+  assert.equal(msgSpot(g, PLAYER, { team: -1, text: 'A king falls.', at: { x: far.x, y: far.y } }), null, 'nor news where the house cannot see');
+  assert.equal(msgSpot(g, PLAYER, { team: PLAYER, text: `${home.name}x is a different name.` }), null, 'whole names only');
+  // news of the valley is kept in full as news
+  noteMsg(log, g, PLAYER, { t: 40, team: -1, text: 'Wessex and Sassan swear an alliance. The valley watches.', kind: 'info' });
+  assert.equal(log[log.length - 1].kind, 'news'); assert.match(log[log.length - 1].text, /The valley watches/);
+  // a repeat at once is counted on its line
+  noteMsg(log, g, PLAYER, { t: 41, team: PLAYER, text: 'Your Barracks is under attack!', kind: 'bad' });
+  noteMsg(log, g, PLAYER, { t: 43, team: PLAYER, text: 'Your Barracks is under attack!', kind: 'bad' });
+  assert.equal(log[log.length - 1].n, 2);
+  // filters and order
+  assert.deepEqual(msgRows(log, 'alarm').map((x) => x.kind), ['bad', 'bad']);
+  assert.equal(msgRows(log, 'news').length, 1); assert.equal(msgRows(log, 'all')[0], log[log.length - 1], 'newest first');
+  assert.equal(MSG_FILTERS[0].id, 'all');
+  // unread counts alarms and warnings after the last read
+  assert.equal(unreadMsgs(log, 0), 2); assert.equal(unreadMsgs(log, log[log.length - 1].id), 0);
+  noteMsg(log, g, PLAYER, { t: 50, team: PLAYER, text: 'Winter comes.', kind: 'warn' });
+  assert.equal(unreadMsgs(log, log[log.length - 2].id), 1);
+  // at most MSG_KEEP
+  for (let i = 0; i < MSG_KEEP + 10; i++) noteMsg(log, g, PLAYER, { t: 100 + i * 10, team: PLAYER, text: `Line ${i}.`, kind: 'info' });
+  assert.equal(log.length, MSG_KEEP); assert.equal(log[log.length - 1].text, `Line ${MSG_KEEP + 9}.`);
+  assert.equal(msgClock(125.7), '2:05');
+  // the sim is untouched: the spot is only added to the event, nothing is saved
+  assert.ok(!('msgLog' in g));
 });

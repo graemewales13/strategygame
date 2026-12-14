@@ -71,7 +71,7 @@ button { font-family: var(--font); cursor: pointer; }
 #minimap { width: 176px; height: 176px; border: 2px solid var(--brass); box-shadow: inset 0 0 8px #000; background: #05070a; cursor: pointer; image-rendering: pixelated; margin: 0 auto; }
 #minimapWrap { align-items: center; }
 #miniBtns { display: flex; flex-wrap: wrap; gap: 3px 4px; width: 176px; }
-#miniBtns button { flex: 1 0 30%; white-space: nowrap; overflow: hidden; background: linear-gradient(180deg, #6d4d27, #3b2815); color: var(--ink); border: 1px solid var(--brass); border-radius: 3px; font-size: 10px; padding: 3px 0; font-weight: 700; }
+#miniBtns button { flex: 1 0 22%; white-space: nowrap; overflow: hidden; background: linear-gradient(180deg, #6d4d27, #3b2815); color: var(--ink); border: 1px solid var(--brass); border-radius: 3px; font-size: 10px; padding: 3px 0; font-weight: 700; }
 #selPanel { flex: 0.9; min-width: 0; padding: 8px 12px; overflow: hidden; border-right: 3px solid var(--brass); background: linear-gradient(180deg, rgba(0,0,0,.18), rgba(0,0,0,.34)); }
 #cmdPanel { flex: 1.7; min-width: 0; padding: 6px 8px; overflow-y: auto; background: linear-gradient(180deg, rgba(0,0,0,.22), rgba(0,0,0,.38)); }
 .seltitle { font-size: 17px; font-weight: 700; color: var(--brass-hi); text-shadow: 0 2px 0 #000; display: flex; align-items: center; gap: 8px; }
@@ -275,7 +275,7 @@ button.big.alt { background: linear-gradient(180deg, #4e381d, #31210f); font-siz
 #minimap { width: 176px; height: 176px; border: 2px solid var(--brass); box-shadow: inset 0 0 8px #000; background: #05070a; cursor: pointer; image-rendering: pixelated; margin: 0 auto; }
 #minimapWrap { align-items: center; }
 #miniBtns { display: flex; flex-wrap: wrap; gap: 3px 4px; width: 176px; }
-#miniBtns button { flex: 1 0 30%; white-space: nowrap; overflow: hidden; background: linear-gradient(180deg, #6d4d27, #3b2815); color: var(--ink); border: 1px solid var(--brass); border-radius: 3px; font-size: 10px; padding: 3px 0; font-weight: 700; }
+#miniBtns button { flex: 1 0 22%; white-space: nowrap; overflow: hidden; background: linear-gradient(180deg, #6d4d27, #3b2815); color: var(--ink); border: 1px solid var(--brass); border-radius: 3px; font-size: 10px; padding: 3px 0; font-weight: 700; }
 #selPanel { flex: 0.9; min-width: 0; padding: 8px 12px; overflow: hidden; border-right: 3px solid var(--brass); background: linear-gradient(180deg, rgba(0,0,0,.18), rgba(0,0,0,.34)); }
 #cmdPanel { flex: 1.7; min-width: 0; padding: 6px 8px; overflow-y: auto; background: linear-gradient(180deg, rgba(0,0,0,.22), rgba(0,0,0,.38)); }
 .seltitle { font-size: 17px; font-weight: 700; color: var(--brass-hi); text-shadow: 0 2px 0 #000; display: flex; align-items: center; gap: 8px; }
@@ -572,9 +572,9 @@ img.ico { height: 16px; width: auto; vertical-align: -3px; margin-right: 3px; } 
 #groupBar .grp.fight { animation: grpFight 0.8s steps(2) infinite; }
 @keyframes grpFight { 50% { background: linear-gradient(180deg, #a3271c, #4a0f0a); } }
 /* production overview (T40) and the idle production badge (T50) */
-#miniBtns #btnProd, #miniBtns #btnIdle { position: relative; overflow: visible; }
-#prodIdle, #serfIdle { position: absolute; top: -7px; right: 0; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: #b8321f; color: #fff; font: 700 10px/14px Georgia, serif; font-style: normal; border: 1px solid #f0c27a; box-sizing: border-box; }
-#prodIdle.hidden, #serfIdle.hidden { display: none; }
+#miniBtns #btnProd, #miniBtns #btnIdle, #miniBtns #btnLog { position: relative; overflow: visible; }
+#prodIdle, #serfIdle, #logUnread { position: absolute; top: -7px; right: 0; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: #b8321f; color: #fff; font: 700 10px/14px Georgia, serif; font-style: normal; border: 1px solid #f0c27a; box-sizing: border-box; }
+#prodIdle.hidden, #serfIdle.hidden, #logUnread.hidden { display: none; }
 #prodPanel, #ledgerPanel { position: fixed; top: 54px; left: 14px; width: 360px; max-width: calc(100vw - 28px); max-height: calc(100vh - 54px - 240px); overflow: auto; z-index: 35; background: #18120a; border: 1px solid #b08f58; border-radius: 6px; box-shadow: 0 6px 24px #000a; padding: 8px 10px; color: #e8d9ae; font: 12px/1.35 Georgia, serif; }
 #prodPanel.hidden, #ledgerPanel.hidden { display: none; }
 #prodPanel .phead, #ledgerPanel .phead { display: flex; align-items: baseline; gap: 10px; border-bottom: 1px solid #5a4325; padding-bottom: 4px; margin-bottom: 4px; font-size: 14px; }
@@ -650,3 +650,25 @@ button.mini:hover { border-color: #e8c66a; }
 /* T34: a long card (a king's line of heirs, a village's asks) scrolls rather than hiding its last rows and buttons */
 #selPanel { overflow-y: auto; scrollbar-width: thin; scrollbar-color: #7a5a2c transparent; }
 .cbtn.mini img.mico { width: 16px; height: 16px; object-fit: contain; vertical-align: middle; }   /* T34: the painted Stop icon (priority 14) in a serf's jobs row */
+
+/* the message log (T88): the house's last 60 messages, newest first, by kind */
+#logPanel { position: fixed; top: 54px; left: 14px; width: 380px; max-width: calc(100vw - 28px); max-height: calc(100vh - 54px - 240px); overflow: auto; z-index: 35; background: #18120a; border: 1px solid #b08f58; border-radius: 6px; box-shadow: 0 6px 24px #000a; padding: 8px 10px; color: #e8d9ae; font: 12px/1.35 Georgia, serif; }
+#logPanel.hidden { display: none; }
+#logPanel .phead { display: flex; align-items: baseline; gap: 10px; border-bottom: 1px solid #5a4325; padding-bottom: 4px; margin-bottom: 4px; font-size: 14px; }
+#logPanel .phead span { font-size: 11px; color: #b9a67a; }
+#logPanel .dx { margin-left: auto; background: none; border: 0; color: #cdbb8a; font-size: 18px; cursor: pointer; }
+#logPanel .lfil { display: flex; flex-wrap: wrap; gap: 3px; margin-bottom: 4px; }
+#logPanel .lfil button { background: #2c1f10; border: 1px solid #6d4d27; color: #d9c79a; border-radius: 3px; font: 11px Georgia, serif; padding: 2px 6px; cursor: pointer; }
+#logPanel .lfil button.on { background: #6d4d27; color: #fff; border-color: #b08f58; }
+#logPanel .lrow { display: flex; gap: 6px; padding: 3px 4px 3px 7px; border-radius: 3px; box-shadow: inset 3px 0 0 #8a7650; }
+#logPanel .lrow.go { cursor: pointer; }
+#logPanel .lrow.go:hover { background: #4a331a; }
+#logPanel .lrow.new { background: #2a1d0e; }
+#logPanel .lrow.war, #logPanel .lrow.bad { box-shadow: inset 3px 0 0 #d4574a; color: #ffd0ca; }
+#logPanel .lrow.warn { box-shadow: inset 3px 0 0 #e0b84a; color: #ffe9a8; }
+#logPanel .lrow.good { box-shadow: inset 3px 0 0 #6ab565; color: #cdf2c6; }
+#logPanel .lrow.news { box-shadow: inset 3px 0 0 #6d4d27; color: #c8b689; }
+#logPanel .lrow .lt { flex: none; width: 34px; color: #a8966b; font-variant-numeric: tabular-nums; }
+#logPanel .lrow .lx { flex: 1; }
+#logPanel .lrow .lgo { flex: none; color: #cdbb8a; }
+#logPanel .lrow img.ico { width: 16px; height: 16px; vertical-align: -3px; margin-right: 4px; }

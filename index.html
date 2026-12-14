@@ -8,41 +8,42 @@
 <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&display=swap" rel="stylesheet">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Cpath d=%27M4 3h24v14c0 7-6 11-12 13C10 28 4 24 4 17z%27 fill=%27%23c9a42e%27 stroke=%27%235c4510%27 stroke-width=%272%27/%3E%3C/svg%3E">
 <meta http-equiv="Cache-Control" content="no-cache">
-<link rel="stylesheet" href="style.css?v=mxmeuby1">
+<link rel="stylesheet" href="style.css?v=mxnucogi">
 
 <script type="importmap">
 {
   "imports": {
-    "./js/ai.js": "./js/ai.js?v=mxmeuby1",
-    "./js/art.js": "./js/art.js?v=mxmeuby1",
-    "./js/audio.js": "./js/audio.js?v=mxmeuby1",
-    "./js/battle.js": "./js/battle.js?v=mxmeuby1",
-    "./js/config.js": "./js/config.js?v=mxmeuby1",
-    "./js/diplomacy.js": "./js/diplomacy.js?v=mxmeuby1",
-    "./js/economy.js": "./js/economy.js?v=mxmeuby1",
-    "./js/entities.js": "./js/entities.js?v=mxmeuby1",
-    "./js/game.js": "./js/game.js?v=mxmeuby1",
-    "./js/gfx.js": "./js/gfx.js?v=mxmeuby1",
-    "./js/groups.js": "./js/groups.js?v=mxmeuby1",
-    "./js/keys.js": "./js/keys.js?v=mxmeuby1",
-    "./js/learn.js": "./js/learn.js?v=mxmeuby1",
-    "./js/letters.js": "./js/letters.js?v=mxmeuby1",
-    "./js/main.js": "./js/main.js?v=mxmeuby1",
-    "./js/map.js": "./js/map.js?v=mxmeuby1",
-    "./js/names.js": "./js/names.js?v=mxmeuby1",
-    "./js/net.js": "./js/net.js?v=mxmeuby1",
-    "./js/objectives.js": "./js/objectives.js?v=mxmeuby1",
-    "./js/production.js": "./js/production.js?v=mxmeuby1",
-    "./js/recorder.js": "./js/recorder.js?v=mxmeuby1",
-    "./js/render.js": "./js/render.js?v=mxmeuby1",
-    "./js/save.js": "./js/save.js?v=mxmeuby1",
-    "./js/seasons.js": "./js/seasons.js?v=mxmeuby1",
-    "./js/terrain.js": "./js/terrain.js?v=mxmeuby1",
-    "./js/tips.js": "./js/tips.js?v=mxmeuby1",
-    "./js/trainui.js": "./js/trainui.js?v=mxmeuby1",
-    "./js/tutorial.js": "./js/tutorial.js?v=mxmeuby1",
-    "./js/ui.js": "./js/ui.js?v=mxmeuby1",
-    "./js/wars.js": "./js/wars.js?v=mxmeuby1"
+    "./js/ai.js": "./js/ai.js?v=mxnucogi",
+    "./js/art.js": "./js/art.js?v=mxnucogi",
+    "./js/audio.js": "./js/audio.js?v=mxnucogi",
+    "./js/battle.js": "./js/battle.js?v=mxnucogi",
+    "./js/config.js": "./js/config.js?v=mxnucogi",
+    "./js/diplomacy.js": "./js/diplomacy.js?v=mxnucogi",
+    "./js/economy.js": "./js/economy.js?v=mxnucogi",
+    "./js/entities.js": "./js/entities.js?v=mxnucogi",
+    "./js/game.js": "./js/game.js?v=mxnucogi",
+    "./js/gfx.js": "./js/gfx.js?v=mxnucogi",
+    "./js/groups.js": "./js/groups.js?v=mxnucogi",
+    "./js/keys.js": "./js/keys.js?v=mxnucogi",
+    "./js/learn.js": "./js/learn.js?v=mxnucogi",
+    "./js/letters.js": "./js/letters.js?v=mxnucogi",
+    "./js/main.js": "./js/main.js?v=mxnucogi",
+    "./js/map.js": "./js/map.js?v=mxnucogi",
+    "./js/msglog.js": "./js/msglog.js?v=mxnucogi",
+    "./js/names.js": "./js/names.js?v=mxnucogi",
+    "./js/net.js": "./js/net.js?v=mxnucogi",
+    "./js/objectives.js": "./js/objectives.js?v=mxnucogi",
+    "./js/production.js": "./js/production.js?v=mxnucogi",
+    "./js/recorder.js": "./js/recorder.js?v=mxnucogi",
+    "./js/render.js": "./js/render.js?v=mxnucogi",
+    "./js/save.js": "./js/save.js?v=mxnucogi",
+    "./js/seasons.js": "./js/seasons.js?v=mxnucogi",
+    "./js/terrain.js": "./js/terrain.js?v=mxnucogi",
+    "./js/tips.js": "./js/tips.js?v=mxnucogi",
+    "./js/trainui.js": "./js/trainui.js?v=mxnucogi",
+    "./js/tutorial.js": "./js/tutorial.js?v=mxnucogi",
+    "./js/ui.js": "./js/ui.js?v=mxnucogi",
+    "./js/wars.js": "./js/wars.js?v=mxnucogi"
   }
 }
 </script>
@@ -50,7 +51,7 @@
 // Before the game code has finished loading, a click on the splash cannot open the menu yet. Say so, and open it the moment the game is ready.
 // Registered on the document from <head> so not even an instant click is lost.
 window.__boot = { ready: false, pending: false };
-window.__BUILD = 'mxmeuby1';
+window.__BUILD = 'mxnucogi';
 // If the game cannot start, say exactly why on the splash instead of waiting for ever.
 (function () {
   function show(msg) {
@@ -113,6 +114,7 @@ document.addEventListener('keydown', function () { if (!window.__boot.ready) { w
     <div id="council" class="hidden"></div>
     <div id="prodPanel" class="hidden"></div>
     <div id="ledgerPanel" class="hidden"></div>
+    <div id="logPanel" class="hidden"></div>
     <div id="tip" class="hidden"></div>
     <div id="pausedBanner" class="hidden">Paused</div>
   </main>
@@ -121,7 +123,7 @@ document.addEventListener('keydown', function () { if (!window.__boot.ready) { w
     <div id="groupBar" class="hidden"></div>
     <section id="minimapWrap">
       <canvas id="minimap" width="176" height="176"></canvas>
-      <div id="miniBtns"><button id="btnHome" title="Jump to your home village (H)">Home</button><button id="btnIdle" title="Select next idle serf or scout (.)">Idle<i id="serfIdle" class="hidden"></i></button><button id="btnArmy" title="Select all soldiers (,); Shift-click or I: idle soldiers">Army</button><button id="btnBell" title="Town bell (B): your serfs run into the nearest keep, tower, barracks or village; ring again to send them back to work">Bell</button><button id="btnProd" title="Production overview (U): every queue, the research and idle training buildings; Shift-click or Y: the next idle one">Prod<i id="prodIdle" class="hidden"></i></button><button id="btnLedger" title="Economy ledger (L): who works at what, each mine's crew, how every good moves a minute, what each market and warehouse holds">Ledger</button></div>
+      <div id="miniBtns"><button id="btnHome" title="Jump to your home village (H)">Home</button><button id="btnIdle" title="Select next idle serf or scout (.)">Idle<i id="serfIdle" class="hidden"></i></button><button id="btnArmy" title="Select all soldiers (,); Shift-click or I: idle soldiers">Army</button><button id="btnBell" title="Town bell (B): your serfs run into the nearest keep, tower, barracks or village; ring again to send them back to work">Bell</button><button id="btnProd" title="Production overview (U): every queue, the research and idle training buildings; Shift-click or Y: the next idle one">Prod<i id="prodIdle" class="hidden"></i></button><button id="btnLedger" title="Economy ledger (L): who works at what, each mine's crew, how every good moves a minute, what each market and warehouse holds">Ledger</button><button id="btnLog" title="Message log (J): the last 60 messages of your house, newest first">Log<i id="logUnread" class="hidden"></i></button></div>
     </section>
     <section id="selPanel"></section>
     <section id="cmdPanel"></section>
