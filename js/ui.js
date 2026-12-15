@@ -8,7 +8,7 @@ import { newBattle, battleWords, battlesOf, battleRow, BATTLE_SHOW, BATTLE_LIST 
 import { warSides, warWords, pastWars } from './wars.js';
 import { seasonText } from './seasons.js';
 import { LESSONS, lessonAt, lessonContext, lessonTarget, lessonHint } from './tutorial.js';
-import { writeSave, readSave, saveInfo, ago } from './save.js';
+import { writeSave, readSave, saveInfo, clearSave, ago, MANUAL, slotLabel, lastSlot, setLastSlot, checkSave, parseFile, downloadSave } from './save.js';
 import { camelSprite, FIMG, SIMG, uiArt, RULER_ART } from './art.js';
 import { shortName } from './names.js';
 import { gfx, setQuality } from './gfx.js';
@@ -383,8 +383,8 @@ export class UI {
     if (tg && (tg.tagName === 'TEXTAREA' || (tg.tagName === 'INPUT' && tg.type !== 'checkbox'))) { if (k === 'enter' || k === 'escape') tg.blur?.(); if (k !== 'escape') return; }
     if (this.rebinding) { e.preventDefault(); return this.takeRebind(k); }   // (Options > Keys: the next key pressed is the new one; Esc cancels)
     if (k === 'escape') { if (this.amove) return this.setAmove(false); if (this.patrolArm) return this.setPatrol(false); if (this.flareArm) return this.setFlare(false); return this.onEsc(); }
-    if (k === 'f5') { e.preventDefault(); return void this.saveGame('manual'); }
-    if (k === 'f9') { e.preventDefault(); return void this.loadGame('manual'); }
+    if (k === 'f5') { e.preventDefault(); return void this.saveGame(); }   // (T89: F5 and F9 use the slot saved to or loaded from last)
+    if (k === 'f9') { e.preventDefault(); return void this.loadGame(); }
     if (this.menuOpen) { if (k === 'enter' && this.started) this.closeMenu(); return; }
     // Grid keys: a key whose place on the command card holds a button presses it, ahead of the key map (with nothing there, the map still has it)
     if (this.gridKeys && !this.campaignOpen && !(e.ctrlKey || e.metaKey || e.altKey)) { const b = this.gridBtn(gridSlotOf(k, e.shiftKey)); if (b) { e.preventDefault(); if (!e.repeat) b.click(); return; } }
@@ -467,6 +467,7 @@ export class UI {
     this.toast(`${label(id)}: ${keyName(this.kmap[id])}${r.swapped ? ` (${label(r.swapped)} moves to ${keyName(this.kmap[r.swapped])})` : ''}.`, 'info');
   }
   onEsc() {
+    if (this.savesOpen) return this.toggleSaves(false);
     if (this.prodOpen) return this.toggleProd(false);
     if (this.ledgerOpen) return this.toggleLedger(false);
     if (this.logOpen) return this.toggleLog(false);
@@ -1931,9 +1932,13 @@ export class UI {
     if ($('kReset')) $('kReset').onclick = () => { this.kmap = defaultKeys(); this.rebinding = null; saveKeys(this.keyStore, this.kmap); this.applyKeys(); this.toast('Keys back to their defaults.', 'info'); };
     if ($('keyGrid')) $('keyGrid').addEventListener('click', (e) => { const b = e.target.closest('button[data-key]'); if (!b) return; this.rebinding = this.rebinding === b.dataset.key ? null : b.dataset.key; this.renderKeys(); });
     this.applyKeys();
-    $('sbSave').onclick = () => this.saveGame('manual');
-    $('sbLoad').onclick = () => this.loadGame('manual');
+    $('sbSave').onclick = () => this.saveGame();
+    $('sbLoad').onclick = () => this.loadGame();
     $('sbAuto').onclick = () => this.loadGame('auto');
+    // T89: five named slots, the autosave, and saves to and from a file
+    if ($('sbSlots')) $('sbSlots').onclick = () => this.toggleSaves();
+    if ($('savepanel')) $('savepanel').addEventListener('click', (e) => { const b = e.target.closest('button[data-sv]'); if (b) this.saveAct(b.dataset.sv, b.dataset.slot); });
+    if ($('svFile')) $('svFile').onchange = () => { const f = $('svFile').files?.[0]; $('svFile').value = ''; if (f) this.importFile(f); };
     window.addEventListener('visibilitychange', () => { if (document.hidden) { this.lastAuto = -999; this.autoSave(); } });
     window.addEventListener('pagehide', () => { this.lastAuto = -999; this.autoSave(); });
     this.refreshSaveBar();
@@ -2048,37 +2053,96 @@ export class UI {
   }
 
   // ------------------------------------------------------------ save / load
-  saveGame(slot = 'manual', quiet = false) {
+  saveGame(slot = lastSlot(), quiet = false) {
     const g = this.game;
     if (!this.started || g.outcome) { if (!quiet) this.toast('There is no game in progress to save.', 'warn'); return false; }
-    const ok = writeSave(slot, { ...g.serialize(), groups: this.groups });   // (the control groups ride along with the match)
-    if (!quiet) this.toast(ok ? 'Game saved.' : 'Could not save: the browser refused storage (private window or full).', ok ? 'good' : 'warn');
+    const data = { ...g.serialize(), groups: this.groups };   // (the control groups ride along with the match)
+    const r = writeSave(slot, data);
+    if (r.ok) { setLastSlot(slot); this.autoWarned = false; if (!quiet) this.toast(`Game saved to ${slotLabel(slot)}.`, 'good'); }
+    else if (!quiet) {   // T89: a refused save says so on screen and hands over the file instead (before, only the console heard of it)
+      const filed = downloadSave(data);
+      this.toast(`Could not save to ${slotLabel(slot)}: ${r.why}.${filed ? ' The game was saved to a file instead (Load from file under All saves brings it back).' : ''}`, 'warn');
+    } else if (!this.autoWarned) { this.autoWarned = true; this.toast(`The autosave failed: ${r.why}. Use Save to file under Menu > All saves to keep this match.`, 'warn'); }
     this.refreshSaveBar();
-    return ok;
+    return r.ok;
   }
-  loadGame(slot = 'manual') {
+  loadGame(slot = lastSlot()) {
     const d = readSave(slot);
-    if (!d) { this.toast('No saved game there yet.', 'warn'); return false; }
-    try { this.onLoad(d); } catch (e) { console.error('[auld-world] load failed', e); this.toast('That save could not be loaded: ' + e.message, 'warn'); return false; }
-    this.groups = cleanGroups(d.groups); this.sigGroups = '';
-    this.started = true; this.firstFocus = true; this.closeMenu(); this.toast('Game loaded.', 'good');
+    if (!d) { this.toast(`No saved game in ${slotLabel(slot)} yet.`, 'warn'); return false; }
+    if (!this.loadData(d)) return false;
+    setLastSlot(slot); this.toast(`Game loaded from ${slotLabel(slot)}.`, 'good');
     return true;
+  }
+  // Hands a save to the Game; a save the Game cannot take leaves the match in progress as it was (T-173).
+  loadData(d) {
+    const why = checkSave(d);
+    if (why) { this.toast(why, 'warn'); return false; }
+    const back = this.started && !this.game.outcome ? { ...this.game.serialize(), groups: this.groups } : null;
+    try { this.onLoad(d); } catch (e) {
+      console.error('[auld-world] load failed', e);
+      let kept = false; if (back) try { this.onLoad(back); this.groups = cleanGroups(back.groups); kept = true; } catch (e2) { console.error('[auld-world] could not go back', e2); }
+      this.toast('That save could not be loaded: ' + e.message + (kept ? ' The match in progress goes on.' : ''), 'warn'); return false;
+    }
+    this.groups = cleanGroups(d.groups); this.sigGroups = '';
+    this.started = true; this.firstFocus = true; this.toggleSaves(false); this.closeMenu();
+    return true;
+  }
+  importFile(file) {
+    if (file.size > 64 * 1024 * 1024) return void this.toast('That file is too large to be an Auld World save.', 'warn');
+    const rd = new FileReader();
+    rd.onload = () => { const r = parseFile(String(rd.result || '')); if (r.why) return void this.toast(r.why, 'warn'); if (this.loadData(r.data)) this.toast(`Game loaded from ${file.name}.`, 'good'); };
+    rd.onerror = () => this.toast('That file could not be read.', 'warn');
+    rd.readAsText(file);
+  }
+  exportFile() {
+    const g = this.game;
+    if (!this.started || g.outcome) return void this.toast('There is no game in progress to save.', 'warn');
+    this.toast(downloadSave({ ...g.serialize(), groups: this.groups }) ? 'Game saved to a file (see your downloads).' : 'Could not write the file.', 'good');
   }
   autoSave() {
     if (!this.started || this.game.outcome || this.menuOpen) return;
     if (this.game.time - (this.lastAuto ?? -999) < 90) return;
     this.lastAuto = this.game.time; this.saveGame('auto', true);
   }
+  saveLine(slot) { const i = saveInfo(slot); return i ? `${i.house ? esc(i.house) : 'A house'}${i.people ? ` (${esc(i.people)})` : ''} · minute ${i.minutes} · ${i.houses} houses${i.tutorial ? ' · tutorial' : ''} · ${ago(i.saved)}` : ''; }
   refreshSaveBar() {
     const bar = $('savebar'); if (!bar) return;
-    const line = (slot, label) => { const i = saveInfo(slot); return i ? `${label}: ${i.minutes} min played, ${ago(i.saved)}` : `${label}: empty`; };
-    $('sbInfo').textContent = line('manual', 'Saved game') + '  |  ' + line('auto', 'Autosave');
+    const last = lastSlot(), li = saveInfo(last), ai = saveInfo('auto');
+    $('sbInfo').textContent = `${slotLabel(last)}: ${li ? `${li.minutes} min played, ${ago(li.saved)}` : 'empty'}  |  Autosave: ${ai ? `${ai.minutes} min played, ${ago(ai.saved)}` : 'empty'}`;
     $('sbSave').disabled = !this.started || !!this.game.outcome;
-    $('sbLoad').disabled = !saveInfo('manual'); $('sbAuto').disabled = !saveInfo('auto');
+    $('sbSave').textContent = `Save to ${slotLabel(last)} (F5)`; $('sbLoad').textContent = `Load ${slotLabel(last)} (F9)`;
+    $('sbLoad').disabled = !li; $('sbAuto').disabled = !ai;
+    if (this.savesOpen) this.renderSaves();
+  }
+  toggleSaves(on = !this.savesOpen) {
+    this.savesOpen = !!on; const el = $('savepanel'); if (!el) return;
+    el.classList.toggle('hidden', !on); if (!on) return;
+    this.renderSaves();
+    const bar = $('savebar')?.getBoundingClientRect(), top = bar && bar.height ? bar.top : window.innerHeight * 0.9;   // (above the save bar, however it wraps)
+    el.style.bottom = Math.round(window.innerHeight - top + 8) + 'px'; el.style.maxHeight = Math.max(160, Math.round(top - 16)) + 'px';
+  }
+  renderSaves() {
+    const el = $('svRows'); if (!el) return;
+    const can = this.started && !this.game.outcome, last = lastSlot();
+    el.innerHTML = [...MANUAL, 'auto'].map((s) => { const line = this.saveLine(s);
+      return `<div class="svrow${s === last ? ' last' : ''}" data-slot="${s}"><b>${slotLabel(s)}</b><span class="svinfo">${line || '<i>empty</i>'}</span>` +
+        (s === 'auto' ? '<button disabled title="The game saves here by itself every 90 seconds of play">Saves itself</button>' : `<button data-sv="save" data-slot="${s}"${can ? '' : ' disabled'}>Save here</button>`) +
+        `<button data-sv="load" data-slot="${s}"${line ? '' : ' disabled'}>Load</button><button data-sv="del" data-slot="${s}"${line ? '' : ' disabled'} title="Delete this save">×</button></div>`; }).join('');
+    $('svExport').disabled = !can;
+  }
+  saveAct(act, slot) {
+    if (act === 'close') return this.toggleSaves(false);
+    if (act === 'export') return this.exportFile();
+    if (act === 'import') return void $('svFile')?.click();
+    const info = saveInfo(slot);
+    if (act === 'save') { if (info && slot !== lastSlot() && !confirm(`Overwrite ${slotLabel(slot)} (${info.house}, minute ${info.minutes})?`)) return; this.saveGame(slot); }
+    if (act === 'load') { if (this.started && !this.game.outcome && !confirm(`Load ${slotLabel(slot)}? The match in progress ends unless it is saved.`)) return; this.loadGame(slot); }
+    if (act === 'del') { if (!info || !confirm(`Delete the save in ${slotLabel(slot)}?`)) return; clearSave(slot); this.toast(`${slotLabel(slot)} is empty now.`, 'info'); }
+    this.refreshSaveBar(); this.renderSaves();
   }
   showMain() { this.refreshSaveBar(); $('menu').classList.add('hidden'); $('mainmenu').classList.remove('hidden'); }
-  showSetup() { $('mainmenu').classList.add('hidden'); $('menu').classList.remove('hidden'); this.refreshMenu(); }
-  closeMenu(keepStarted) { this.menuOpen = false; this.started = true; $('menu').classList.add('hidden'); $('mainmenu').classList.add('hidden'); if (!this.firstFocus) { this.focusHall(); this.firstFocus = true; } }
+  showSetup() { this.toggleSaves(false); $('mainmenu').classList.add('hidden'); $('menu').classList.remove('hidden'); this.refreshMenu(); }
+  closeMenu(keepStarted) { this.toggleSaves(false); this.menuOpen = false; this.started = true; $('menu').classList.add('hidden'); $('mainmenu').classList.add('hidden'); if (!this.firstFocus) { this.focusHall(); this.firstFocus = true; } }
   startTutorial() {   // T04: a fixed small match on Easy with three houses; the rivals keep a truce until the lessons end
     if (this.started && !this.game.outcome && !confirm('Start the tutorial? The match in progress ends (save first with F5 if you want to keep it).')) return;
     this.onTutorial?.();

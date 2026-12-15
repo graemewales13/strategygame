@@ -22,6 +22,7 @@ import { KEY_ACTIONS, defaultKeys, loadKeys, saveKeys, rebind, actionOf, keyName
 import { groupUnits, groupRow, cleanGroups } from '../js/groups.js';
 import { seasonText } from '../js/seasons.js';
 import { openLetter, letterKind } from '../js/letters.js';
+import * as SAVE from '../js/save.js';
 import { noteMsg, msgRows, msgSpot, unreadMsgs, msgClock, MSG_KEEP, MSG_FILTERS } from '../js/msglog.js';
 import { productionRows, idleProduction, researchRow, IDLE_KINDS } from '../js/production.js';
 import { labour, idleSerfs, idleChime, stores, noteStock, netRates, coinBySource, jobOf, JOBS } from '../js/economy.js';
@@ -1333,7 +1334,7 @@ test('control groups and the autosave clock do not outlive a match (UI setGame c
   const ui = readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8'), setGame = ui.slice(ui.indexOf('  setGame(game) {'), ui.indexOf('\n', ui.indexOf('  setGame(game) {')));
   assert.match(setGame, /this\.groups = \{\}/, 'a new or loaded match starts with no groups');
   assert.match(setGame, /this\.lastAuto = game\.time/, 'and with the autosave clock at the match time');
-  assert.match(ui, /writeSave\(slot, \{ \.\.\.g\.serialize\(\), groups: this\.groups \}\)/);
+  assert.match(ui, /const data = \{ \.\.\.g\.serialize\(\), groups: this\.groups \};\s*\/\/[^\n]*\n\s*const r = writeSave\(slot, data\)/);
   assert.match(ui, /this\.groups = cleanGroups\(d\.groups\)/);
 });
 
@@ -3641,4 +3642,47 @@ test('the message log (T88): every message of the house is kept, the last MSG_KE
   assert.equal(msgClock(125.7), '2:05');
   // the sim is untouched: the spot is only added to the event, nothing is saved
   assert.ok(!('msgLog' in g));
+});
+
+test('save slots and save to file (T89): five named slots and the autosave, a note per slot, a full store refused with the slot kept, a file round-trip, other versions and damaged saves refused before restore (T-173)', () => {
+  const mem = new Map(); let quota = Infinity;
+  const ls = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => { if (String(v).length > quota) { const e = new Error('full'); e.name = 'QuotaExceededError'; throw e; } mem.set(k, String(v)); }, removeItem: (k) => mem.delete(k) };
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'localStorage'); Object.defineProperty(globalThis, 'localStorage', { value: ls, configurable: true });
+  try {
+    assert.equal(SAVE.MANUAL.length, 5); assert.equal(SAVE.MANUAL[0], 'manual', 'slot 1 keeps the old key: a save made before T89 still loads');
+    assert.deepEqual(SAVE.SLOTS, ['auto', ...SAVE.MANUAL]); assert.equal(SAVE.slotLabel('slot3'), 'Slot 3'); assert.equal(SAVE.slotLabel('auto'), 'Autosave');
+    const g = new Game({ seed: 8, houses: 3, ai: false, size: MAP_SIZES.small, people: 'scottish' }); g.time = 23 * 60 + 5;
+    const data = JSON.parse(JSON.stringify(g.serialize()));
+    assert.equal(SAVE.checkSave(data), null, 'a save of this game passes');
+    // a slot keeps the save and a note the menu reads without parsing the match
+    assert.equal(SAVE.freeSlot(), 'manual');
+    assert.ok(SAVE.writeSave('slot2', data).ok);
+    const info = SAVE.saveInfo('slot2'); assert.equal(info.minutes, 23); assert.equal(info.house, 'Clan MacAlpin'); assert.equal(info.people, 'Scottish'); assert.equal(info.houses, 3);
+    assert.ok(mem.has('auld-world.savemeta.slot2'));
+    assert.equal(SAVE.readSave('slot2').seed, 8);
+    // a save made before T89 (no note) still shows: the note is written on first look
+    mem.set('auld-world.save.manual', JSON.stringify(data)); assert.equal(SAVE.saveInfo('manual').house, 'Clan MacAlpin'); assert.ok(mem.has('auld-world.savemeta.manual'));
+    assert.equal(SAVE.freeSlot(), 'slot3', 'the first empty slot');
+    // the last slot used is remembered for F5/F9; anything else falls back to slot 1
+    assert.equal(SAVE.lastSlot(), 'manual'); SAVE.setLastSlot('slot2'); assert.equal(SAVE.lastSlot(), 'slot2'); SAVE.setLastSlot('auto'); assert.equal(SAVE.lastSlot(), 'slot2', 'the autosave is never the F5 slot');
+    // a full store is refused with a reason, and the slot keeps its earlier save
+    quota = 1000; const r = SAVE.writeSave('slot2', { ...data, time: 99 }); quota = Infinity;
+    assert.equal(r.ok, false); assert.ok(r.full); assert.match(r.why, /full/); assert.equal(SAVE.readSave('slot2').time, data.time);
+    // deleting empties the slot and its note
+    SAVE.clearSave('slot2'); assert.equal(SAVE.saveInfo('slot2'), null); assert.ok(!mem.has('auld-world.savemeta.slot2'));
+    // a file: marked as ours, named after the house and minute, read back whole
+    const text = SAVE.fileText(data); assert.match(text, /"kind":"auld-world-save"/);
+    assert.equal(SAVE.fileName(data, Date.UTC(2026, 11, 15)), 'auld-world-macalpin-23min-2026-12-15.json');
+    const back = SAVE.parseFile(text); assert.ok(back.data && !back.why); assert.ok(!('kind' in back.data));
+    const h = new Game({ seed: 1, houses: 4, ai: false }); h.restore(back.data); assert.equal(h.seed, 8); assert.equal(h.houses, 3); assert.equal(Math.floor(h.time), 23 * 60 + 5);
+    // refusals, each with a reason, before Game.restore is reached
+    assert.match(SAVE.parseFile('not json').why, /not JSON/);
+    assert.match(SAVE.parseFile(JSON.stringify({ kind: 'other-game', v: 1 })).why, /not an Auld World save/);
+    assert.match(SAVE.checkSave({ ...data, v: 2 }), /different version.*v2/);
+    assert.match(SAVE.checkSave([]), /not an Auld World save/);
+    const noSeen = { ...data }; delete noSeen.seen; assert.match(SAVE.checkSave(noSeen), /damaged \(no seen\)/);
+    assert.match(SAVE.checkSave({ ...data, houses: 5 }), /houses do not add up/);
+    // T-173: without the check, restore() throws after reset() and the match in progress is wiped
+    const live = new Game({ seed: 4, houses: 3, ai: false }); assert.throws(() => live.restore(noSeen)); assert.notEqual(live.seed, 4, 'what restore alone does to a damaged save: the check must come first');
+  } finally { if (had) Object.defineProperty(globalThis, 'localStorage', had); else delete globalThis.localStorage; }
 });

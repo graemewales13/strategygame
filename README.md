@@ -185,7 +185,7 @@ js/
   msglog.js       the message log: the house's last 60 messages, by kind, each with the spot it names (UI only, T88)
   keys.js         the key map: every command's key, rebinding, grid keys
   net.js          intent/snapshot seam: LocalHost now, SocketClient stub for later
-  save.js         save slots in the browser
+  save.js         save slots in the browser, saves to and from a file
   render.js       isometric (2:1) canvas drawing only; reads state, never changes it
   terrain.js      painted terrain chunks (soft river banks, trails, fords) and the smoothed fog layer, drawn isometrically
   gfx.js          graphics quality (Low, Medium, High)
@@ -312,7 +312,7 @@ Set it in the Skirmish panel or with `?diff=easy|mid|hard`. **Per house** (T60):
 
 
 ## Features added on grok
-- **Save / load**: the game autosaves; use the Save and Load buttons or F5 / F9. Saves stay in this browser. A loaded match plays on exactly as it would have without the save: the simulation draws all its chance from the match seed (the groundwork for replays, daily challenges and multiplayer).
+- **Save / load**: the game autosaves every 90 seconds of play. Menu > **All saves** holds five named slots and the autosave (each shows the house, people, minute and when), with *Save here*, *Load* and *Delete*, and **Save to file** / **Load from file** for a `.json` copy that survives cleared site data (a save of another version, or a damaged file, is refused with the reason and the match in progress goes on). F5 / F9 and the save bar's buttons use the slot you last saved to or loaded from. Slots stay in this browser; if the browser's storage is full, a save says so and hands you the file instead. A loaded match plays on exactly as it would have without the save: the simulation draws all its chance from the match seed (the groundwork for replays, daily challenges and multiplayer).
 - **Sound**: effects and music with volume and mute in Options (button in the top bar).
 - **Objectives**: an eleven-step guide in the top left; hide it in Options.
 - **Tutorial** (Skirmish > Learn to play): fifteen lessons on a fixed three-house Easy valley, always on the small board, checked as you play and saved with the match, ending in a war on a weak scripted rival (no heir, a small army) whose royal line the learner ends; the other rivals hold a truce until the lessons end, then the objectives take over.

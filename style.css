@@ -445,6 +445,18 @@ button.big.alt { background: linear-gradient(180deg, #4e381d, #31210f); font-siz
 #savebar button { background: #3a2b12; color: #f3e3b0; border: 1px solid #a78437; border-radius: 4px; padding: 6px 12px; font: 600 13px Georgia, serif; cursor: pointer; }
 #savebar button:hover:not(:disabled) { background: #5a4220; }
 #savebar button:disabled { opacity: .4; cursor: default; }
+#savepanel { position: fixed; left: 50%; bottom: calc(2.5% + 52px); transform: translateX(-50%); width: min(720px, 94vw); max-height: 70vh; overflow-y: auto; padding: 10px 12px; background: rgba(12,9,4,.92); border: 1px solid #7a5f2c; border-radius: 6px; font: 13px Georgia, serif; color: #e8d9ae; z-index: 6; box-sizing: border-box; }
+#savepanel .svhead { display: flex; gap: 10px; align-items: baseline; margin-bottom: 6px; }
+#savepanel .svhead span { flex: 1; opacity: .75; font-size: 12px; }
+#savepanel .svrow { display: flex; gap: 8px; align-items: center; padding: 4px 0; border-top: 1px solid rgba(167,132,55,.25); }
+#savepanel .svrow.last b { color: #ffd77a; }
+#savepanel .svrow b { width: 68px; flex: none; }
+#savepanel .svinfo { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#savepanel .svfoot { display: flex; gap: 10px; justify-content: flex-end; margin-top: 8px; }
+#savepanel button { background: #3a2b12; color: #f3e3b0; border: 1px solid #a78437; border-radius: 4px; padding: 4px 10px; font: 600 12px Georgia, serif; cursor: pointer; flex: none; }
+#savepanel button:hover:not(:disabled) { background: #5a4220; }
+#savepanel button:disabled { opacity: .4; cursor: default; }
+#savepanel button.dx { padding: 0 8px; font-size: 15px; }
 #errbox button { margin-left: 6px; background: #3a1a12; color: #ffe3d8; border: 1px solid #c4533a; border-radius: 3px; padding: 2px 8px; font: 12px Georgia, serif; cursor: pointer; }
 
 .optrow.sound { flex-wrap: wrap; gap: 10px 14px; align-items: center; }
