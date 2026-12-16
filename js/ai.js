@@ -831,13 +831,18 @@ export function treasury(game, team, p, seat, serfs) {
   }
 }
 
-// T83: a host standing in winter's cold (CAMP.ai or more of it within CAMP.r of one man) makes camp where it stands, by the player's rule
+// T83: a host standing in winter's cold (CAMP.ai or more of it within CAMP.r of one man) makes camp where it stands, by the player's rule.
+// Slice 2: a host laying siege (within CAMP.siege tiles of a building or village of a house it is at war with) makes camp there in any
+// season, so the idle mend keeps the siege going; and out of winter a camp with no foe before it is struck (spring ends winter quarters).
 export function makeCamps(game, team) {
-  if (game.seasonKey?.() !== 'winter') return;
-  const cold = game.units.filter((u) => u.team === team && u.cold && u.hp > 0 && !u.inside && !u.merc);
-  if (cold.length < CAMP.ai) return;
-  for (const u of cold) {
-    const band = cold.filter((o) => Math.hypot(o.x - u.x, o.y - u.y) <= CAMP.r);
+  const winter = game.seasonKey?.() === 'winter';
+  if (!winter) for (const c of game.campsOf(team)) if (c.built >= 1 && !game.siegeOf(team, c.x, c.y, CAMP.siege + CAMP.r)) { game.applyIntent({ team, type: 'strikecamp', id: c.id }); return; }
+  if (game.campsOf(team).length >= CAMP.max) return;
+  const atWar = game.players.some((q) => game.isEnemy(team, q.team));
+  const host = game.units.filter((u) => u.team === team && u.hp > 0 && !u.inside && !u.merc && game.ranked(u) && ((winter && u.cold) || (atWar && game.siegeOf(team, u.x, u.y))));
+  if (host.length < CAMP.ai) return;
+  for (const u of host) {
+    const band = host.filter((o) => Math.hypot(o.x - u.x, o.y - u.y) <= CAMP.r);
     if (band.length < CAMP.ai) continue;
     if (!game.campWhy(team, band)) { game.applyIntent({ team, type: 'camp', ids: band.map((o) => o.id) }); return; }
   }

@@ -492,7 +492,7 @@ export const NEED = { look: 5, max: 3, gap: 300, gain: 8, loss: 5, aiSpare: 100,
 // with it stands within `burn` tiles while none of its own is within `r`. At most `max` camps a house, `gap` tiles apart, never within
 // `home` tiles of the house's own buildings and villages (it is shelter for the field, not a building lot). Rivals make camp in winter when
 // `ai` or more of a host stand in the cold together. A record, not a building: it has no footprint, blocks nobody and needs no serf.
-export const CAMP = { min: 3, cost: { wood: 40 }, raise: 8, r: 6, heal: 0.5, quiet: 6, keep: 30, burn: 2.5, max: 3, gap: 10, home: 12, ai: 3 };
+export const CAMP = { min: 3, cost: { wood: 40 }, raise: 8, r: 6, heal: 0.5, quiet: 6, keep: 30, burn: 2.5, max: 3, gap: 10, home: 12, ai: 3, siege: 18, refund: 0.5 };   // siege: a foe's building or village at war this near makes a siege camp (rivals pitch one in any season, T83 slice 2); refund: share of the timber back when a finished camp is struck by order
 export const SEASON = {
   len: 150, warn: 45, aiStore: 1.2, aiLead: 60,
   field: { r: 18, hurt: 0.004, floor: 0.4 },

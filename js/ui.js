@@ -751,6 +751,7 @@ export class UI {
       case 'disguise': this.host.send({ type: 'disguise', ids: this.selUnits().filter((u) => u.team === PLAYER && u.kind === 'spy').map((u) => u.id), as: +d.as }); break;
       case 'charge': this.host.send({ type: 'charge', ids: this.selUnits().filter((u) => u.team === PLAYER).map((u) => u.id) }); break;
       case 'camp': this.host.send({ type: 'camp', ids: this.selUnits().filter((u) => u.team === PLAYER && this.game.ranked(u)).map((u) => u.id) }); break;
+      case 'strikecamp': this.host.send({ type: 'strikecamp', id: +d.id }); break;
       case 'warcry': this.warCry(); break;
       case 'retreat': this.host.send({ type: 'retreat', ids: this.selUnits().filter((u) => u.team === PLAYER).map((u) => u.id) }); break;
       case 'stance': this.host.send({ type: 'stance', ids: this.selUnits().filter((u) => u.team === PLAYER).map((u) => u.id), stance: d.stance }); break;
@@ -1400,6 +1401,8 @@ export class UI {
   // T83: Make camp, for a band of the player's fighters standing together
   campBtn(us) {
     const g = this.game, band = us.filter((u) => u.team === PLAYER && g.ranked(u) && !u.inside); if (!band.length) return '';
+    const inCamp = band.map((u) => g.campOf(u)).find(Boolean);   // T83 slice 2: men standing in a camp of theirs strike it instead
+    if (inCamp) { const back = inCamp.built >= 1 ? Math.floor(CAMP.cost.wood * CAMP.refund) : 0; return this.btn('strikecamp', { img: uiArt('orders', 'camp'), glyph: '⛺', name: 'Strike camp', sub: back ? `+${back}t` : '', cls: '', data: { id: inCamp.id }, tip: `<b>Strike camp</b><br>Pull down the tents they stand among${back ? ` and take ${back} timber back (${Math.round(CAMP.refund * 100)}% of its cost)` : ' (still rising: nothing comes back)'}. A camp left empty for ${CAMP.keep} s is struck anyway, with nothing back.` }); }
     const why = g.campWhy(PLAYER, band), cost = costText(CAMP.cost);
     return this.btn('camp', { off: !!why, img: uiArt('orders', 'camp'), glyph: '⛺', name: 'Make camp', sub: `${CAMP.cost.wood}t`, cls: '', tip: `<b>Make camp</b><br>Pitch tents where they stand (${cost}; ${CAMP.min} or more of them together, rising in ${CAMP.raise} s while one stays). A finished camp shelters your soldiers within ${CAMP.r} tiles from winter's cold and mends the idle ${CAMP.heal} health a second. It is struck when none of your men has stood by it for ${CAMP.keep} s, and burnt by a foe who finds it empty. At most ${CAMP.max}, never within ${CAMP.home} tiles of your own buildings and villages.${why ? `<br><span class="need">${esc(why)}</span>` : ''}` });
   }
@@ -1585,7 +1588,7 @@ export class UI {
   campLine(u) {
     const c = this.game.campOf(u); if (!c) return '';
     const mine = u.team === PLAYER;
-    return `<div class="stat" data-tip="${encodeURIComponent(`<b>Field camp</b><br>Tents of ${mine ? 'your' : 'their'} house within ${CAMP.r} tiles: no cold in winter, and an idle man mends ${CAMP.heal} health a second once ${CAMP.quiet} s clear of a fight. Struck when nobody of ${mine ? 'yours' : 'theirs'} has stood by it for ${CAMP.keep} s.`)}"><label>${CAMP_GLYPH()} Camp</label><span>Sheltered in camp</span></div>`;
+    return `<div class="stat" data-tip="${encodeURIComponent(`<b>Field camp</b><br>Tents of ${mine ? 'your' : 'their'} house within ${CAMP.r} tiles: no cold in winter, and an idle man mends ${CAMP.heal} health a second once ${CAMP.quiet} s clear of a fight. Struck when nobody of ${mine ? 'yours' : 'theirs'} has stood by it for ${CAMP.keep} s.`)}"><label>${CAMP_GLYPH()} Camp</label><span>${this.game.siegeOf(c.team, c.x, c.y) ? `Siege camp before ${esc(this.game.siegeOf(c.team, c.x, c.y).name || BUILDINGS[this.game.siegeOf(c.team, c.x, c.y).kind]?.label || 'the foe')}` : 'Sheltered in camp'}</span></div>`;
   }
   coldLine(u) {
     if (!u.cold) return '';

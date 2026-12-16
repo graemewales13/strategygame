@@ -3686,3 +3686,31 @@ test('save slots and save to file (T89): five named slots and the autosave, a no
     const live = new Game({ seed: 4, houses: 3, ai: false }); assert.throws(() => live.restore(noSeen)); assert.notEqual(live.seed, 4, 'what restore alone does to a damaged save: the check must come first');
   } finally { if (had) Object.defineProperty(globalThis, 'localStorage', had); else delete globalThis.localStorage; }
 });
+test('field camps, slice 2 (T83): rivals pitch a siege camp before a foe at war in any season and strike camp out of winter with no foe before it; the player strikes by order for half the timber', () => {
+  const C = CONFIG.CAMP, S = CONFIG.SEASON, g = new Game({ seed: 8, houses: 3, ai: false, size: MAP_SIZES.small });
+  const foeSeat = g.seatOf(1), p2 = g.players[2]; p2.wood = 300;
+  const band = [0, 1, 2].map((i) => g.addUnit('footman', 2, foeSeat.x + 9 + i * 0.8, foeSeat.y + 9));
+  g.seasonT = S.len + 5;   // summer: no cold
+  aiMakeCamps(g, 2); assert.equal(g.camps.length, 0, 'at peace: no siege camp');
+  g.setRelation(2, 1, 'war');
+  assert.ok(g.siegeOf(2, band[0].x, band[0].y), 'a foe building within reach');
+  assert.equal(g.campWhy(2, band), null, g.campWhy(2, band));
+  aiMakeCamps(g, 2); assert.equal(g.camps.length, 1, 'a siege camp in summer'); assert.equal(p2.wood, 300 - C.cost.wood);
+  const c = g.camps[0]; for (let i = 0; i < C.raise * 10 + 2; i++) g.updateCamps(0.1); assert.equal(c.built, 1);
+  aiMakeCamps(g, 2); assert.equal(g.camps.length, 1, 'kept while the siege lasts');
+  // peace: no foe before it, out of winter: struck, half the timber back
+  g.setRelation(2, 1, 'peace'); const w = p2.wood;
+  aiMakeCamps(g, 2); assert.equal(g.camps.length, 0, 'struck: nothing to besiege'); assert.equal(p2.wood, w + Math.floor(C.cost.wood * C.refund));
+  // winter quarters stay through winter, and go in spring
+  assert.ok(g.makeCamp(2, band)); g.camps[0].built = 1;
+  g.seasonT = 3 * S.len + 5; aiMakeCamps(g, 2); assert.equal(g.camps.length, 1, 'kept in winter');
+  g.seasonT = 4 * S.len + 5; aiMakeCamps(g, 2); assert.equal(g.camps.length, 0, 'struck in spring');
+  // the player's order: only his own camp, refund only when finished
+  const pb = [0, 1, 2].map((i) => g.addUnit('footman', PLAYER, foeSeat.x - 9 + i * 0.8, foeSeat.y - 9)); g.players[PLAYER].wood = 100;
+  const pc = g.makeCamp(PLAYER, pb); assert.ok(pc);
+  assert.equal(g.applyIntent({ team: 2, type: 'strikecamp', id: pc.id }), false, 'not another house\'s camp');
+  assert.equal(g.applyIntent({ team: PLAYER, type: 'strikecamp', id: pc.id }), true); assert.equal(g.players[PLAYER].wood, 100 - C.cost.wood, 'still rising: nothing back');
+  assert.equal(g.applyIntent({ team: PLAYER, type: 'strikecamp', id: 'x' }), false);
+  const uis = readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8'), rs = readFileSync(new URL('../js/render.js', import.meta.url), 'utf8');
+  assert.ok(uis.includes("'strikecamp'") && rs.includes('field camps (T83 slice 2)'), 'the button and the minimap mark are wired');
+});

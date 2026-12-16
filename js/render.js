@@ -1147,6 +1147,16 @@ export class Minimap {
     for (const b of g.knownBuildings(PLAYER)) {   // others' as last seen (T44)
       ctx.fillStyle = HOUSES[b.team].accent; ctx.fillRect(b.tx * sx, b.ty * sy, Math.max(3, b.size * sx), Math.max(3, b.size * sy));
     }
+    // field camps (T83 slice 2): a small tent in the house's colour, yours always, a rival's only where your eyes are now
+    for (const c of g.camps || []) {
+      if (c.team !== PLAYER && g.fogOn && !vis[Math.floor(c.y) * g.W + Math.floor(c.x)]) continue;
+      const x = c.x * sx, y = c.y * sy;
+      ctx.globalAlpha = c.built >= 1 ? 1 : 0.55;
+      ctx.beginPath(); ctx.moveTo(x, y - 4.5); ctx.lineTo(x + 4.5, y + 3); ctx.lineTo(x - 4.5, y + 3); ctx.closePath();
+      ctx.fillStyle = HOUSES[c.team].accent; ctx.fill(); ctx.strokeStyle = '#000'; ctx.lineWidth = 1; ctx.stroke();
+      const img = UIART.orders?.camp; if (img) ctx.drawImage(img, x - 5, y - 6, 10, 10);   // (the painted Make camp icon over the house-coloured tent, once delivered: priority 45)
+      ctx.globalAlpha = 1;
+    }
     const blink = (g.time * 4) % 1 < 0.5;
     for (const u of g.units) {
       if (u.team !== PLAYER && (!g.fogOn || !vis[Math.floor(u.y) * g.W + Math.floor(u.x)])) continue;

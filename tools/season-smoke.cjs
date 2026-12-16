@@ -51,6 +51,13 @@ const { chromium } = require('playwright');
     return { camps: g.camps.length, wood: g.players[0].wood, cold: u.cold, row: row ? row.textContent : null }; });
   ok.push(['the camp is made, paid for, and shelters him: no Cold, a Camp row', camp.camps === 1 && Math.floor(camp.wood) <= 261 && !camp.cold && /Sheltered in camp/.test(camp.row || ''), JSON.stringify(camp)]);
   if (process.argv[2]) await p.screenshot({ path: process.argv[2] });
+  // strike camp (T83 slice 2): his card now offers Strike camp in place of Make camp; clicked, the camp is gone and half the timber is back
+  await p.evaluate(() => { const ui = window.__seven.ui; ui.sigCmd = ui.sigSel = ''; }); await p.waitForTimeout(500);
+  const sb = await p.evaluate(() => { const e = document.querySelector('#cmdPanel .cbtn[data-act="strikecamp"]'); return e ? { text: e.textContent, make: !!document.querySelector('#cmdPanel .cbtn[data-act="camp"]'), wood: window.__seven.game.players[0].wood } : null; });
+  ok.push(['a man in camp has Strike camp (with the refund) and no Make camp', sb && /Strike camp/.test(sb.text) && /\+20t/.test(sb.text) && !sb.make, JSON.stringify(sb)]);
+  if (sb) { await p.click('#cmdPanel .cbtn[data-act="strikecamp"]'); await p.waitForTimeout(600); }
+  const st = await p.evaluate(() => { const g = window.__seven.game; return { camps: g.camps.length, wood: g.players[0].wood }; });
+  ok.push(['struck: the camp is gone and 20 timber came back', sb && st.camps === 0 && Math.floor(st.wood) >= Math.floor(sb.wood) + 20, JSON.stringify(st)]);
   // spring floods (T81): the year moved to the thaw of year 2; the strip says floods and fits, its tip how long; a ford is drawn flooded (argv[3]: a shot of it)
   const ford = await p.evaluate(() => { const { game: g, renderer } = window.__seven; let f = -1; for (let i = 0; i < g.terrain.length; i++) if (g.terrain[i] === 3) { f = i; break; }
     g.seasonT = 4 * 150 - 0.3; g.players[0].food = 500; if (f < 0) return null; const x = f % g.W, y = (f / g.W) | 0; g.seen[0].fill(1); renderer.cam.zoom = 1.6; renderer.centerOn(x, y); return [x, y]; });

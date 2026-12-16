@@ -703,6 +703,7 @@ export class Game {
       case 'flare': return this.flare(team, +it.x, +it.y);
       case 'warcry': return this.warCry(team);
       case 'camp': return !!this.makeCamp(team, mine());
+      case 'strikecamp': return this.strikeCamp(team, +it.id);
       case 'heir': return this.nameHeir(team, +it.index);
       case 'hire': return this.hire(team, it.buildingId, it.index);
       case 'company': return this.hireCompany(team, it.buildingId, it.company);
@@ -1205,6 +1206,23 @@ export class Game {
     this.camps.push(c);
     if (team === PLAYER) this.log(team, `Your men make camp: the tents rise in ${CAMP.raise} s while one of them stays. A camp shelters your soldiers within ${CAMP.r} tiles from the cold and mends the idle.`, 'good');
     return c;
+  }
+  // T83 slice 2: the nearest building or village of a house at war with this one within CAMP.siege tiles (null: none), what a siege camp sits before
+  siegeOf(team, x, y, r = CAMP.siege) {
+    let best = null, bd = r;
+    for (const b of this.buildings) if (b.hp > 0 && b.team !== team && b.team >= 0 && this.isEnemy(team, b.team)) { const d = Math.hypot(b.x - x, b.y - y) - (b.size || 0) / 2; if (d <= bd) { bd = d; best = b; } }
+    for (const v of this.villages) if (v.owner >= 0 && v.owner !== team && this.isEnemy(team, v.owner)) { const d = Math.hypot(v.x - x, v.y - y); if (d <= bd) { bd = d; best = v; } }
+    return best;
+  }
+  // strike a camp of the house by order: gone at once, half its timber back if it stood finished
+  strikeCamp(team, id) {
+    const c = this.camps.find((x) => x.id === id && x.team === team);
+    if (!c) return false;
+    const back = c.built >= 1 ? Math.floor((CAMP.cost.wood || 0) * CAMP.refund) : 0;
+    if (back) this.players[team].wood += back;
+    this.camps = this.camps.filter((x) => x !== c);
+    if (team === PLAYER) this.log(team, `Your men strike camp${back ? `: ${back} timber comes back` : ''}.`, 'info', c);
+    return true;
   }
   updateCamps(dt) {
     if (!this.camps.length) return;
