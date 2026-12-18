@@ -69,7 +69,7 @@ export function warVerdict(T) {
   return { text: 'In the balance', cls: '' };
 }
 const list = (g, side, team) => side.map((t) => nameOf(g, t)).join(', ').replace(/^you/, 'You');
-// The words of one war for the Council: { title, sides, lines, verdict, spots }
+// The words of one war for the Council: { title, sides, lines, verdict, spots, camps }
 export function warWords(g, w, team = PLAYER) {
   const T = warTally(g, w.ours, w.theirs);
   const lines = [];
@@ -77,11 +77,13 @@ export function warWords(g, w, team = PLAYER) {
   lines.push(`Dead: ours ${T.dead[0]} (${T.worth[0]} in men), theirs ${T.dead[1]} (${T.worth[1]})${T.razed[0] || T.razed[1] ? `; buildings lost ${T.razed[0]} to ${T.razed[1]}` : ''}.`);
   if (T.vil[0] || T.vil[1]) lines.push(`Villages: we took ${T.vil[0]}, they took ${T.vil[1]}.`);
   if (T.kings[0] || T.kings[1]) lines.push(`Kings slain: ${T.kings[1]} of theirs, ${T.kings[0]} of ours.`);
+  const camps = (g.siegeCamps?.(team) || []).filter((n) => w.theirs.includes(n.team));   // T91: their siege camps your eyes found before your towns (as last seen)
+  if (camps.length) lines.push(`Siege camps before ${[...new Set(camps.map((n) => n.before))].join(', ')} (${camps.length}${camps.some((n) => !n.built) ? ', not all finished' : ''}).`);
   const lead = w.theirs.length > 1 ? `the coalition of ${list(g, w.theirs, team)}` : nameOf(g, w.theirs[0]);
   return {
     title: `War with ${lead}`, since: `since ${warClock(T.t0)} (${span(g.time - T.t0)})`,
     sides: `${list(g, w.ours, team)}${w.coalition && w.coalition.against !== team ? ' (coalition)' : ''} against ${list(g, w.theirs, team)}`,
-    lines, verdict: warVerdict(T), spots: T.spots,
+    lines, verdict: warVerdict(T), spots: T.spots, camps,
   };
 }
 // The player's wars ended (newest first), one line each

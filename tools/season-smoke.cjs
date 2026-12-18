@@ -1,7 +1,7 @@
 // Seasons click-through (T07): serve the repo on :8123, then `node tools/season-smoke.cjs [shot.png]`. At 1366x768 starts a Skirmish, checks
 // the season strip beside the clock reads Spring with the time to summer, moves the year to late autumn (the strip and its tip name what winter
 // will eat), then into winter with a bare stockpile (the strip turns red and says hungry), checks the strip fits the top bar and the ledger has
-// a Winter row, that a footman far from home in winter is cold with a Cold row on his card (T81), that he and two more make camp from the card's button and are sheltered (T83), and that nothing threw. A screenshot of the HUD in winter if a path is given.
+// a Winter row, that a footman far from home in winter is cold with a Cold row on his card (T81), that he and two more make camp from the card's button and are sheltered (T83), that a foe's siege camp before the seat is an alarm and a Council war line (T91), and that nothing threw. A screenshot of the HUD in winter if a path is given.
 const { chromium } = require('playwright');
 (async () => {
   const b = await chromium.launch(); const p = await b.newPage({ viewport: { width: 1366, height: 768 } });
@@ -67,6 +67,17 @@ const { chromium } = require('playwright');
     ok.push(['spring floods: the fords are water, the strip says floods, fits the bar, its tip how long', shut && /^Spring \d:\d\d · floods$/.test(s.text) && s.inBar && /fords are flooded for \d+ s more/.test(s.tip), JSON.stringify(s)]);
     if (process.argv[3]) await p.screenshot({ path: process.argv[3] });
   } else console.log('note: this valley has no ford; the flood check is skipped');
+  // word of a siege camp (T91): a rival at war camps 14 tiles from the seat; the alarm is toasted and logged, and the Council's war row names it with a button (argv[4]: a shot)
+  await p.evaluate(() => { const { game: g, ui } = window.__seven, s = g.seatOf(0), foe = g.players.findIndex((q, i) => i > 0 && q.alive); window.__foe = foe;
+    g.setRelation(foe, 0, 'war'); g.players[foe].wood += 100; const band = [0, 1, 2].map((i) => g.addUnit('footman', foe, s.x + 10 + i * 0.8, s.y + 10)); g.makeCamp(foe, band); g.updateVisibility(true); });
+  await p.waitForTimeout(1200);
+  const word = await p.evaluate(() => ({ toast: [...document.querySelectorAll('#toasts .toast')].some((e) => /camp before/.test(e.textContent)), noted: Object.keys(window.__seven.game.cmem[0]).length, log: (window.__seven.ui.msgLog || []).some((m) => /camp before/.test(m.text)) }));
+  ok.push(['a foe siege camp before your town: alarm toasted, noted, in the message log', word.toast && word.noted === 1 && word.log, JSON.stringify(word)]);
+  await p.evaluate(() => window.__seven.ui.toggleCouncil()); await p.waitForTimeout(800);
+  const cw = await p.evaluate(() => { const e = [...document.querySelectorAll('#council .wrow')].find((r) => /Siege camps before/.test(r.textContent)); const bt = e && [...e.querySelectorAll('button')].find((x) => /Camp before/.test(x.textContent));
+    if (bt) bt.scrollIntoView(); return { row: !!e, btn: bt ? bt.textContent : null }; });
+  ok.push(['the Council war row names the siege camp with a Camp before button', cw.row && !!cw.btn, JSON.stringify(cw)]);
+  if (process.argv[4]) { await p.waitForTimeout(300); await p.screenshot({ path: process.argv[4] }); }
   for (const [k, v, why] of ok) console.log(v ? 'ok  ' : 'FAIL', k, v ? '' : why || '');
   console.log('errors', JSON.stringify(errs)); await b.close(); process.exit(errs.length || ok.some(([, v]) => !v) ? 1 : 0);
 })();

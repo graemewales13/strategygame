@@ -1007,7 +1007,7 @@ export class UI {
       const W = warWords(g, w);
       html += `<div class="wrow"><div class="wtop">${uiImg('marks', 'war', '⚔', 'tico')} <b>${esc(W.title)}</b> <small>${esc(W.since)}</small> <span class="wv ${W.verdict.cls}" data-tip="${encodeURIComponent(`<b>How the war goes</b><br>Each side's losses: men by their worth, ${CEDE.razed} a building razed, ${CEDE.village} a village taken, ${CEDE.king} a king slain. A side that lost ${WAR_BOOK.won} times what the other did is losing. A house that lost ${CEDE.lead} times what you did (and at least ${CEDE.floor}) will cede a village for peace.`)}">${esc(W.verdict.text)}</span></div>`
         + `<div class="wsides">${esc(W.sides)}</div>${W.lines.map((l) => `<div class="wl">${esc(l)}</div>`).join('')}`
-        + (W.spots.length ? `<div class="wspots">${W.spots.map((b) => `<button class="dbtn sm" data-act="bgo" data-x="${b.x}" data-y="${b.y}" title="Show the spot">Battle at ${Math.floor(b.t / 60)}:${String(Math.floor(b.t % 60)).padStart(2, '0')}</button>`).join('')}</div>` : '') + '</div>';
+        + (W.spots.length || W.camps.length ? `<div class="wspots">${W.camps.map((n) => `<button class="dbtn sm" data-act="bgo" data-x="${n.x}" data-y="${n.y}" title="Show the camp (seen at ${Math.floor(n.t / 60)}:${String(Math.floor(n.t % 60)).padStart(2, '0')}, ${n.d} tiles from ${esc(n.before)})">${CAMP_GLYPH()} Camp before ${esc(n.before)}</button>`).join('')}${W.spots.map((b) => `<button class="dbtn sm" data-act="bgo" data-x="${b.x}" data-y="${b.y}" title="Show the spot">Battle at ${Math.floor(b.t / 60)}:${String(Math.floor(b.t % 60)).padStart(2, '0')}</button>`).join('')}</div>` : '') + '</div>';
     }
     if (!wars.length) html += '<div class="hint">You are at war with nobody. A war you fight is followed here: battles won and lost, the dead, villages and kings.</div>';
     if (past.length) html += past.slice(0, 4).map((p) => `<div class="lrow ${p.cls === 'good' ? 'accepted' : p.cls === 'bad' ? 'declined' : 'note'}"><span class="lx">${esc(p.text)}</span><em>ended</em></div>`).join('');
@@ -1072,7 +1072,7 @@ export class UI {
     // news of other houses is one quiet line (its first sentence) so it never crowds out what happens to you; a war on you sounds the horn
     for (const ev of g.events.splice(0)) {
       if (ev.team === PLAYER || ev.team === -1) noteMsg(this.msgLog, g, PLAYER, ev);   // (T88: kept in full, though the news toast shows its first sentence)
-      if (ev.team === PLAYER) { this.toast(ev.text, ev.kind); if (ev.kind === 'war') play('alarm'); }
+      if (ev.team === PLAYER) { this.toast(ev.text, ev.kind); if (ev.kind === 'war' || ev.ping) play('alarm'); if (ev.ping && ev.at) this.pings.push({ x: ev.at.x, y: ev.at.y, age: 0, color: '#ff4a3a' }); }   // (a foe's siege camp before your town: the horn and a ping, T91)
       else if (ev.team === -1) this.toast(ev.text.split(/(?<=[.!])\s/)[0], 'news');
     }
     this.renderObjectives();
@@ -1584,11 +1584,18 @@ export class UI {
     const why = g.payoffWhy(PLAYER, k), due = g.payoffDue(PLAYER, k);
     return `<div class="drow"><button class="dbtn sm" data-act="payoff" data-company="${k}" ${why ? 'disabled' : ''} data-tip="${encodeURIComponent(`<b>Pay off the ${c.label}</b><br>${due} coin (a last ${Math.round(MERC.payoff / 60) === 1 ? 'minute' : Math.round(MERC.payoff / 60) + ' minutes'} of their wage) and they march off down the road, their wage off your purse. Better than going broke: unpaid, they would sell their swords to a house at war with you.${why ? `<br><span class="need">${esc(why)}</span>` : ''}`)}">${uiImg('orders', 'merc', MERC_GLYPH, 'tico')} Pay off the ${esc(c.label)} (${due}c)</button></div>`;
   }
+  // what a camp's row says it sits before: yours, the nearest foe's building or village at war (by the rules' siegeOf); a rival's, only
+  // the town of yours your eyes saw it before (T91's note), never a third house's building under fog (T-177)
+  campBefore(c, mine) {
+    if (!mine) { const n = this.game.cmem?.[PLAYER]?.[c.id]; return n ? `Siege camp before ${n.before}` : 'Sheltered in camp'; }
+    const g = this.game, at = g.siegeOf(c.team, c.x, c.y), known = at && (at.type === 'village' ? g.wasSeen(PLAYER, at.x, at.y) : g.canSee(PLAYER, at.x, at.y) || !g.fogOn || g.mem?.[PLAYER]?.[at.id]);
+    return known ? `Siege camp before ${at.name || BUILDINGS[at.kind]?.label || 'the foe'}` : 'Sheltered in camp';
+  }
   // T81: winter's cold on a man far from his house's lands (SEASON.field), with why and how to end it
   campLine(u) {
     const c = this.game.campOf(u); if (!c) return '';
     const mine = u.team === PLAYER;
-    return `<div class="stat" data-tip="${encodeURIComponent(`<b>Field camp</b><br>Tents of ${mine ? 'your' : 'their'} house within ${CAMP.r} tiles: no cold in winter, and an idle man mends ${CAMP.heal} health a second once ${CAMP.quiet} s clear of a fight. Struck when nobody of ${mine ? 'yours' : 'theirs'} has stood by it for ${CAMP.keep} s.`)}"><label>${CAMP_GLYPH()} Camp</label><span>${this.game.siegeOf(c.team, c.x, c.y) ? `Siege camp before ${esc(this.game.siegeOf(c.team, c.x, c.y).name || BUILDINGS[this.game.siegeOf(c.team, c.x, c.y).kind]?.label || 'the foe')}` : 'Sheltered in camp'}</span></div>`;
+    return `<div class="stat" data-tip="${encodeURIComponent(`<b>Field camp</b><br>Tents of ${mine ? 'your' : 'their'} house within ${CAMP.r} tiles: no cold in winter, and an idle man mends ${CAMP.heal} health a second once ${CAMP.quiet} s clear of a fight. Struck when nobody of ${mine ? 'yours' : 'theirs'} has stood by it for ${CAMP.keep} s.`)}"><label>${CAMP_GLYPH()} Camp</label><span>${esc(this.campBefore(c, mine))}</span></div>`;
   }
   coldLine(u) {
     if (!u.cold) return '';

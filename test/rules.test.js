@@ -3714,3 +3714,36 @@ test('field camps, slice 2 (T83): rivals pitch a siege camp before a foe at war 
   const uis = readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8'), rs = readFileSync(new URL('../js/render.js', import.meta.url), 'utf8');
   assert.ok(uis.includes("'strikecamp'") && rs.includes('field camps (T83 slice 2)'), 'the button and the minimap mark are wired');
 });
+test('word of a siege camp (T91): a foe camp first seen before your town is an alarm with a ping, once; the Council war names it; kept as last seen and saved; gone when the ground is seen empty or at peace', () => {
+  const C = CONFIG.CAMP, g = new Game({ seed: 8, houses: 3, ai: false, size: MAP_SIZES.small });
+  const seat = g.seatOf(PLAYER); g.players[2].wood = 300; g.setRelation(2, PLAYER, 'war');
+  const band = [0, 1, 2].map((i) => g.addUnit('footman', 2, seat.x + 10 + i * 0.8, seat.y + 10));
+  const c = g.makeCamp(2, band); assert.ok(c, 'the foe makes camp 14 tiles off');
+  g.events.length = 0;
+  g.vis[PLAYER].fill(0); g.campWord(); assert.equal(Object.keys(g.cmem[PLAYER]).length, 0, 'unseen: no word (fog-honest)');
+  g.updateVisibility(true); assert.ok(g.canSee(PLAYER, c.x, c.y), 'the seat sees it');
+  g.updateCamps(0.1);
+  const n = g.cmem[PLAYER][c.id]; assert.ok(n && n.team === 2 && n.d <= C.siege, 'noted');
+  const ev = g.events.filter((e) => e.team === PLAYER && /pitch/.test(e.text));
+  assert.equal(ev.length, 1); assert.equal(ev[0].kind, 'bad'); assert.ok(ev[0].ping && ev[0].at, 'an alarm with the spot and a ping');
+  assert.match(ev[0].text, /camp before/);
+  for (let i = 0; i < 20; i++) g.updateCamps(0.1);
+  assert.equal(g.events.filter((e) => /pitch/.test(e.text)).length, 1, 'told once');
+  // the Council's war line
+  const W = warWords(g, warSides(g).find((w) => w.theirs.includes(2)));
+  assert.equal(W.camps.length, 1); assert.ok(W.lines.some((l) => /^Siege camps before /.test(l)), W.lines.join(' | '));
+  // saved
+  const r = new Game({ seed: 1, houses: 3, ai: false, size: MAP_SIZES.small }).restore(JSON.parse(JSON.stringify(g.serialize())));
+  assert.deepEqual(r.cmem[PLAYER], g.cmem[PLAYER]);
+  // struck out of sight: still noted; seen empty: gone
+  g.camps.length = 0; g.vis[PLAYER].fill(0); g.campWord(); assert.ok(g.cmem[PLAYER][c.id], 'struck unseen: kept as last seen');
+  g.updateVisibility(true); g.campWord(); assert.equal(g.cmem[PLAYER][c.id], undefined, 'the ground seen empty');
+  // a camp far from any town of yours is no word; peace forgets
+  const far = [0, 1, 2].map((i) => g.addUnit('footman', 2, seat.x + 10 + i * 0.8, seat.y + 10)); const c2 = g.makeCamp(2, far); g.updateVisibility(true); g.campWord();
+  assert.ok(g.cmem[PLAYER][c2.id]); g.setRelation(2, PLAYER, 'peace'); g.campWord(); assert.equal(Object.keys(g.cmem[PLAYER]).length, 0, 'peace forgets');
+  assert.equal(g.campBefore(PLAYER, seat.x + 200, seat.y + 200), null, 'nothing of yours within reach');
+  const uis = readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8');
+  assert.ok(uis.includes('cmem?.[PLAYER]?.[c.id]') && uis.includes('g.mem?.[PLAYER]?.[at.id]') && !/campLine[\s\S]{0,900}siegeOf\(c\.team, c\.x, c\.y\)\.name/.test(uis), 'T-177: a camp row names only what your eyes saw');
+  assert.ok(uis.includes('ev.ping') && readFileSync(new URL('../js/wars.js', import.meta.url), 'utf8').includes('siegeCamps'), 'the ping and the Council line are wired');
+  assert.equal(new Game({ seed: 8, houses: 3, ai: false, size: MAP_SIZES.small }).cmem[PLAYER] && Object.keys(new Game({ seed: 8, houses: 3, ai: false, size: MAP_SIZES.small }).cmem[PLAYER]).length, 0, 'reset clears it');
+});

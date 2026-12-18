@@ -111,6 +111,7 @@ export class Game {
     this.warBook = {}; this.warsPast = [];   // every war under way, by pair, and the last wars ended (T71; panels only)
     this.coalitions = []; this.wrongs = {}; this.coalEnd = {}; this.nextCoalition = 0; this._coalT = 0;   // coalition wars and the wrongs they avenge (T66)
     this.camps = []; this.nextCamp = 1;   // field camps in the open (T83): { id, team, x, y, t0, built, emptyT }
+    this.cmem = Array.from({ length: n }, () => ({}));   // the foes' siege camps each house has seen before its towns, by camp id (T91; panels and the alarm only, never read by a rule)
     this.walk = new Uint8Array(this.W * this.H);
     this.block = new Uint8Array(this.W * this.H);
 
@@ -142,14 +143,14 @@ export class Game {
   }
 
   nid() { return this.nextId++; }
-  log(team, text, kind = 'info', at = null) {   // (at: the spot the message is about, for the Log panel's click: T88)
+  log(team, text, kind = 'info', at = null, opt = null) {   // (at: the spot the message is about, for the Log panel's click: T88; opt.ping: ping it on the minimap at once, T91)
     if (team === PLAYER) text = packWords(text, PLAYER);   // (a donkey is a donkey to the house that keeps donkeys)
     // the same line twice within a few seconds is one line (orders re-issued every tick would otherwise flood the feed)
     this._lastLog ||= new Map();
     const last = this._lastLog.get(text);
     if (last !== undefined && this.time - last < 6) return;
     this._lastLog.set(text, this.time);
-    this.events.push({ t: this.time, team, text, kind, ...(at ? { at: { x: at.x, y: at.y } } : {}) });
+    this.events.push({ t: this.time, team, text, kind, ...(at ? { at: { x: at.x, y: at.y } } : {}), ...(opt?.ping && at ? { ping: true } : {}) });
   }
 
   // Seeded chance, its state saved with the game, so the same seed and the same orders always play out the same (T05). `rnd` names people
@@ -1224,7 +1225,40 @@ export class Game {
     if (team === PLAYER) this.log(team, `Your men strike camp${back ? `: ${back} timber comes back` : ''}.`, 'info', c);
     return true;
   }
+  // T91: the nearest building or village of house `of` within r of (x, y) (null: none), what a camp of its foe sits before
+  campBefore(of, x, y, r = CAMP.siege) {
+    let best = null, bd = r;
+    for (const b of this.teamB(of)) if (b.team === of && b.hp > 0) { const d = Math.hypot(b.x - x, b.y - y) - (b.size || 0) / 2; if (d <= bd) { bd = d; best = b; } }
+    for (const v of this.villages) if (v.owner === of) { const d = Math.hypot(v.x - x, v.y - y); if (d <= bd) { bd = d; best = v; } }
+    return best;
+  }
+  // T91: word of a siege camp. Each house notes the camps of houses at war with it that its eyes find within CAMP.siege tiles of its
+  // buildings or villages (cmem: where, whose, before what, when first seen), and is told once a camp with the spot; a note goes when
+  // its eyes find the ground empty again, or at peace. Fog-honest: a camp struck out of sight stays noted until someone looks.
+  campWord() {
+    for (let t = 0; t < this.houses; t++) {
+      const m = this.cmem[t]; if (!m || !this.players[t]?.alive) continue;
+      for (const id in m) {
+        const n = m[id], c = this.camps.find((x) => x.id === +id);
+        if (!this.isEnemy(t, n.team)) { delete m[id]; continue; }
+        if (c) { if (this.canSee(t, c.x, c.y)) n.built = c.built >= 1; continue; }
+        if (this.canSee(t, n.x, n.y)) delete m[id];   // the ground is empty now
+      }
+      for (const c of this.camps) {
+        if (m[c.id] || !this.isEnemy(t, c.team) || !this.canSee(t, c.x, c.y)) continue;
+        const at = this.campBefore(t, c.x, c.y); if (!at) continue;
+        const vil = at.type === 'village', before = vil ? at.name : `your ${BUILDINGS[at.kind].label.toLowerCase()}`;
+        m[c.id] = { team: c.team, x: c.x, y: c.y, t: this.time, before, d: Math.round(Math.max(0, Math.hypot(at.x - c.x, at.y - c.y) - (vil ? 0 : (at.size || 0) / 2))), built: c.built >= 1 };
+        if (t === PLAYER) this.log(PLAYER, `${this.players[c.team]?.name || 'A foe'} ${c.built >= 1 ? 'has pitched' : 'is pitching'} a camp before ${before}, ${m[c.id].d} tiles off: a siege is coming. Burn it while none of theirs stands by it, or meet them before they move.`, 'bad', c, { ping: true });
+      }
+    }
+  }
+  // T91: the siege camps a house has seen before its towns and still knows of, nearest-first per foe (for the Council)
+  siegeCamps(team, foe = null) {
+    return Object.entries(this.cmem[team] || {}).filter(([, n]) => (foe == null || n.team === foe) && this.isEnemy(team, n.team)).map(([id, n]) => ({ id: +id, ...n })).sort((a, b) => a.t - b.t);
+  }
   updateCamps(dt) {
+    this.campWord();
     if (!this.camps.length) return;
     for (const c of this.camps) {
       let own = 0, foe = false;
@@ -4787,7 +4821,7 @@ export class Game {
       players: clean(this.players), known: this.known, offers: clean(this.offers), opinion: this.opinion, whyOp: this.whyOp, letters: clean(this.letters), cool: this.cool, nextLetter: this.nextLetter, snub: this.snub, rel: this.rel, relSince: this.relSince,
       alertT: this.alertT, winHold: this.winHold, richHold: this.richHold, named: this.named.map((x) => (x ? [...x] : [])),
       resAmt: this.resources.map((r) => r.amount), resCov: this.resources.filter((r) => r.covered).map((r) => r.id), seen: this.seen.map(rle), vis: this.vis.map(rle), mem: this.mem, vmem: this.vmem, amem: this.amem, battles: this.battles, battleLog: this.battleLog, nextBattle: this.nextBattle, warBook: this.warBook, warsPast: this.warsPast,
-      coalitions: this.coalitions, wrongs: this.wrongs, coalEnd: this.coalEnd, nextCoalition: this.nextCoalition, camps: this.camps, nextCamp: this.nextCamp,
+      coalitions: this.coalitions, wrongs: this.wrongs, coalEnd: this.coalEnd, nextCoalition: this.nextCoalition, camps: this.camps, nextCamp: this.nextCamp, cmem: this.cmem,
       timers: clean({ visT: this.visT, _opT: this._opT, _crewT: this._crewT, _crewV: this._crewV, _refitT: this._refitT, _sallyT: this._sallyT, _inflT: this._inflT, _infl: this._infl, _stance: this._stance || {}, _batT: this._batT, _coalT: this._coalT, _needT: this._needT, _needN: this._needN, _mercSeenT: this._mercSeenT }),   // (the houses' cached readings of each other: a load re-reading them early played on differently, T-055)
     };
   }
@@ -4822,6 +4856,7 @@ export class Game {
     if (!d.warBook) for (let a = 0; a < this.players.length; a++) for (let b = a + 1; b < this.players.length; b++) if (this.rel[a][b] === 'war') this.warBook[this.warKey(a, b)] = { a, b, by: a, t0: this.relSince[a][b] || 0, bat: [], vil: {}, kings: {} };
     this.coalitions = d.coalitions || []; this.wrongs = d.wrongs || {}; this.coalEnd = d.coalEnd || {}; this.nextCoalition = d.nextCoalition || 0; this._coalT ??= 0;   // (an older save: no coalitions yet, T66)
     this.camps = d.camps || []; this.nextCamp = d.nextCamp || 1;   // (an older save: no camps, T83)
+    if (d.cmem) this.cmem = this.cmem.map((m, i) => d.cmem[i] || {});   // (an older save: a camp already in sight is told again at once, T91)
     if (d.vmem) this.vmem = this.vmem.map((m, i) => d.vmem[i] || {});
     else if (this.fogOn) for (const v of this.villages) if (this.wasSeen(PLAYER, v.x, v.y)) this.vmem[PLAYER][v.id] = this.villageNote(v);   // an older save: as it is
     if (this.tutorial && !this.tutorial.done && this.tutorial.foe == null && this.rel[PLAYER].every((r, i) => i === PLAYER || r !== 'war')) this.tutorFoe();   // a tutorial saved before the war lessons (T57) gets its weak rival
