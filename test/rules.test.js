@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { HOUSES, MAP_W, MAP_SIZES } from '../js/config.js';
 import { Game } from '../js/game.js';
-import { makeCamps as aiMakeCamps, reachForWork } from '../js/ai.js';
+import { makeCamps as aiMakeCamps, reachForWork, breakSiege } from '../js/ai.js';
 import { treasury, huntGoal, updateAI, findSpot, townBell, patrolBounds, exploreAbroad, holdFeast, feedVillages, answerNeeds, regroup, warCry as aiWarCry, noteFoes, answerMix } from '../js/ai.js';
 import { Renderer } from '../js/render.js';
 import { OBJECTIVES } from '../js/objectives.js';
@@ -3746,4 +3746,91 @@ test('word of a siege camp (T91): a foe camp first seen before your town is an a
   assert.ok(uis.includes('cmem?.[PLAYER]?.[c.id]') && uis.includes('g.mem?.[PLAYER]?.[at.id]') && !/campLine[\s\S]{0,900}siegeOf\(c\.team, c\.x, c\.y\)\.name/.test(uis), 'T-177: a camp row names only what your eyes saw');
   assert.ok(uis.includes('ev.ping') && readFileSync(new URL('../js/wars.js', import.meta.url), 'utf8').includes('siegeCamps'), 'the ping and the Council line are wired');
   assert.equal(new Game({ seed: 8, houses: 3, ai: false, size: MAP_SIZES.small }).cmem[PLAYER] && Object.keys(new Game({ seed: 8, houses: 3, ai: false, size: MAP_SIZES.small }).cmem[PLAYER]).length, 0, 'reset clears it');
+});
+test('T-178: a fallen house takes its camps with it and every house forgets them; a strong camp unseen for RELIEF.fresh s holds no rival inside', () => {
+  const R = CONFIG.RELIEF, g = new Game({ seed: 8, houses: 3, ai: false, size: MAP_SIZES.small });
+  const seat = g.seatOf(PLAYER); g.players[2].wood = 300; g.setRelation(2, PLAYER, 'war');
+  const band = [0, 1, 2].map((i) => g.addUnit('footman', 2, seat.x + 10 + i * 0.8, seat.y + 10));
+  const c = g.makeCamp(2, band); g.updateVisibility(true); g.campWord(); assert.ok(g.cmem[PLAYER][c.id]); assert.equal(g.cmem[PLAYER][c.id].seen, g.time);
+  g.eliminate(2); assert.equal(g.camps.length, 0, 'its camps go with it');
+  g.vis[PLAYER].fill(0); g.campWord(); assert.equal(Object.keys(g.cmem[PLAYER]).length, 0, 'forgotten even under fog');
+  // staleness: a rival's note of a strong camp last seen long ago keeps nobody in
+  const h = new Game({ seed: 8, houses: 3, ai: false, size: MAP_SIZES.small }), s1 = h.seatOf(1), p1 = h.players[1]; h.setRelation(PLAYER, 1, 'war');
+  h.cmem[1][7] = { team: PLAYER, x: s1.x + 10, y: s1.y + 10, t: 0, seen: 0, before: 'x', d: 10, built: true, men: 9, pow: 900 };
+  h.time = R.fresh + 1; breakSiege(h, 1, p1, s1, h.time); assert.equal(p1.siegeHold ?? null, null, 'stale');
+  h.cmem[1][7].seen = h.time; p1.reliefLook = 0; breakSiege(h, 1, p1, s1, h.time); assert.equal(p1.siegeHold, 7, 'fresh');
+});
+test('T-180: a rival at war with a seatless house hunts its fugitive king instead of standing idle for ever', () => {
+  const g = new Game({ seed: 8, houses: 3, ai: true }); const t = 1, seat = g.seatOf(t);
+  g.players[0].ai = false; g.players[2].ai = false;
+  for (const v of g.villages) if (v.owner === 2) { v.owner = -1; g._vOwn = null; }
+  assert.ok(!g.seatOf(2), 'house 2 has lost its seat'); const k = g.kingOf(2); assert.ok(k && !k.inside, 'its king is a fugitive');
+  const army = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => g.addUnit('footman', t, seat.x + i * 0.8, seat.y + 5));
+  g.setRelation(1, 2, 'war'); g.known[t][2] = true; g.time = 900; g.relSince[1][2] = 0; g.players[t].think = 0; updateAI(g, 0.01);
+  assert.equal(g.players[t].planWar, 2, 'the seatless foe is still the target of the war (before T-180: null, and the host stood idle)');
+  assert.equal(huntGoal(g, t, 2, seat, army), k, 'the hunt goes to the fugitive king');
+  for (const u of army) { u.task = { type: 'idle' }; u.path = []; } for (const v of g.villages) if (v.owner < 0) { v.owner = 0; g._vOwn = null; }
+  g.players[t].think = 0; g.time += 5; updateAI(g, 0.01);
+  assert.ok(army.some((u) => u.task.type === 'attack' && u.task.targetId === k.id), army.map((u) => u.task.type).join());
+});
+test('rivals break a siege (T93): a foe camp a rival has seen before its towns is burnt by a sortie when its guard is strong enough, else its men shelter in the keep and the bell rings until it is gone; fog-honest, saved', () => {
+  const R = CONFIG.RELIEF, C = CONFIG.CAMP, g = new Game({ seed: 8, houses: 3, ai: false, size: MAP_SIZES.small });
+  const seat = g.seatOf(1), p1 = g.players[1]; g.players[PLAYER].wood = 300; g.setRelation(PLAYER, 1, 'war');
+  const keep = g.addBuilding('keep', 1, Math.round(seat.x) - 8, Math.round(seat.y) - 2, true); g.recomputeWalk(); assert.ok(keep, 'the rival holds a keep');
+  const band = [0, 1, 2].map((i) => g.addUnit('footman', PLAYER, seat.x + 8 + i * 0.8, seat.y + 8));
+  const c = g.makeCamp(PLAYER, band); assert.ok(c, 'the player camps before the rival seat');
+  // unseen: the rival knows nothing and does nothing
+  g.vis[1].fill(0); g.campWord(); assert.equal(Object.keys(g.cmem[1]).length, 0);
+  const guard = [0, 1, 2, 3, 4, 5].map((i) => g.addUnit('footman', 1, seat.x - 3 + i * 0.9, seat.y + 4));
+  breakSiege(g, 1, p1, seat, g.time); assert.ok(guard.every((u) => u.task.type === 'idle'), 'no word, no sortie');
+  g.updateVisibility(true); g.campWord();
+  const n = g.cmem[1][c.id]; assert.ok(n, 'seen'); assert.equal(n.men, 3, 'the men last seen by it'); assert.ok(n.pow > 0);
+  // six against three: a sortie with attack-move, once a camp each RELIEF.again
+  p1.reliefLook = 0; breakSiege(g, 1, p1, seat, g.time);
+  assert.ok(guard.every((u) => u.task.type === 'amove' && g.stanceOf(u) === 'aggressive'), guard.map((u) => u.task.type).join());
+  assert.equal(p1.sortie[c.id], g.time);
+  for (const u of guard) { u.task = { type: 'idle' }; u.path = []; }
+  p1.reliefLook = 0; breakSiege(g, 1, p1, seat, g.time); assert.ok(guard.every((u) => u.task.type === 'idle'), 'not again so soon');
+  // the sortie burns the camp once its men have gone
+  for (const u of band) { u.x += 40; u.y += 40; }
+  guard[0].x = c.x + 1; guard[0].y = c.y; g._ug = null; g.updateCamps(0.1); assert.equal(g.camps.length, 0, 'burnt');
+  for (const u of band) { u.x -= 40; u.y -= 40; }
+  guard[0].x = seat.x - 3; guard[0].y = seat.y + 4; g._ug = null;
+  // a strong camp: two guards against six; they shelter in the keep, the bell rings and stays rung while it stands
+  for (const u of guard.slice(2)) u.hp = 0;
+  for (const u of guard.slice(2)) g.byId.delete(u.id); g.units = g.units.filter((u) => u.hp > 0); g._ug = null; g.cmem[1] = {};
+  const more = [0, 1, 2].map((i) => g.addUnit('footman', PLAYER, seat.x + 8 + i * 0.8, seat.y + 9));
+  const c2 = g.makeCamp(PLAYER, [...band, ...more]); assert.ok(c2); c2.built = 1;
+  g.updateVisibility(true); g.campWord(); assert.equal(g.cmem[1][c2.id].men, 6);
+  const serf = g.units.find((u) => u.team === 1 && u.kind === 'serf');
+  p1.reliefLook = 0; breakSiege(g, 1, p1, seat, g.time);
+  assert.equal(p1.siegeHold, c2.id);
+  assert.ok(guard.slice(0, 2).every((u) => u.reliefIn != null && u.task.type === 'enter'), guard.slice(0, 2).map((u) => u.task.type).join());
+  assert.ok(Math.hypot(c2.x - seat.x, c2.y - seat.y) <= R.bell && p1.siegeNear, 'at the walls'); assert.ok(p1.bell != null, 'the bell rings for a camp at the walls'); assert.ok(!serf || serf.bellJob || serf.inside || serf.task.type === 'enter');
+  townBell(g, 1, p1, seat, g.time + 100); townBell(g, 1, p1, seat, g.time + 200); assert.ok(p1.bell != null, 'kept rung while the camp stands');
+  for (let i = 0; i < 40 && !guard.slice(0, 2).every((u) => u.inside); i++) g.tick(0.25);
+  assert.ok(guard.slice(0, 2).every((u) => u.inside), "inside the keep " + JSON.stringify(guard.slice(0, 2).map((u) => [u.task, u.x.toFixed(1), u.y.toFixed(1), u.hp, u.inside, g.time.toFixed(1)])) + JSON.stringify([keep.x, keep.y]));
+  const r = new Game({ seed: 1, houses: 3, ai: false, size: MAP_SIZES.small }).restore(JSON.parse(JSON.stringify(g.serialize())));
+  assert.equal(r.players[1].siegeHold, c2.id); assert.equal(r.byId.get(guard[0].id).reliefIn, guard[0].reliefIn, 'saved');
+  // the camp goes and the ground is seen empty: they come out and the bell may fall quiet
+  g.camps.length = 0; g.updateVisibility(true); g.campWord(); assert.equal(Object.keys(g.cmem[1]).length, 0, JSON.stringify(g.cmem[1]));
+  p1.reliefLook = 0; breakSiege(g, 1, p1, seat, g.time);
+  assert.equal(p1.siegeHold, null); assert.ok(guard.slice(0, 2).every((u) => !u.inside && u.reliefIn == null), 'out again');
+  assert.ok(R.odds > 1 && R.pull > C.siege, 'a sortie needs the odds; it reaches a camp at siege range');
+  // a strong camp further off holds the men in but rings no bell
+  for (const u of [...band, ...more]) { u.x += 60; u.y += 60; } g._ug = null;
+  const far = { team: PLAYER, x: seat.x + 16, y: seat.y + 12, t: g.time, seen: g.time, before: 'x', d: 16, built: true, men: 9, pow: 900 }; g.cmem[1] = { 99: far };
+  p1.reliefLook = 0; townBell(g, 1, p1, seat, g.time); breakSiege(g, 1, p1, seat, g.time); assert.equal(p1.siegeHold, 99); assert.equal(p1.siegeNear, false);
+  if (p1.bell != null) { for (let k = 0; k < 4; k++) townBell(g, 1, p1, seat, g.time + 20 * k); } assert.equal(p1.bell, null, 'no bell kept rung for a camp off the walls');
+  // a hold lasts RELIEF.hold s at most: the house musters again
+  const T0 = g.time; p1.reliefLook = 0; breakSiege(g, 1, p1, seat, T0 + 1); assert.equal(p1.siegeHold, 99);
+  far.seen = T0 + R.hold + 6; p1.reliefLook = 0; breakSiege(g, 1, p1, seat, T0 + R.hold + 6); assert.equal(p1.siegeHold, null, 'not for ever');
+  // the sheltered count toward a sortie and go out with the rest
+  const P = g.powerOf(guard[1]), inK = guard[1];
+  if (!inK.inside) { inK.task = { type: 'idle' }; inK.path = []; inK.inside = keep.id; keep.garrison.push(inK.id); } inK.reliefIn = keep.id;
+  const out = [0, 1, 2].map((i) => g.addUnit('footman', 1, seat.x - 2 + i, seat.y + 3)); g._ug = null;
+  g.cmem[1] = { 97: { team: PLAYER, x: seat.x + 9, y: seat.y + 9, t: g.time, seen: g.time, before: 'x', d: 9, built: true, men: 3, pow: Math.round(3.5 * P / R.odds) } };
+  p1.sortie = {}; p1.holdT = {}; p1.reliefLook = 0; breakSiege(g, 1, p1, seat, g.time);
+  assert.ok(!inK.inside && inK.reliefIn == null && inK.task.type === 'amove', 'out of the keep and on the sortie'); assert.ok(out.every((u) => u.task.type === 'amove'));
+  assert.ok(readFileSync(new URL('../js/ai.js', import.meta.url), 'utf8').includes('breakSiege(game, team, p, seat, t);'), 'the rivals answer each turn');
 });

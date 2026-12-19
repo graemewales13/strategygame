@@ -4,7 +4,7 @@
 
 import { deliberate, DIPLO, stance, pressWar, STANCE, coalitionOf } from './diplomacy.js';
 import { curveAt, blendPlan, lerp, clamp } from './learn.js';
-import { BUILDINGS, ROUTE, UNITS, NODE_RES, PLAYER, MATS, MINE_MAX_WORKERS, KING, WAGE_FREE, ALL_GOODS, RES_VALUE, CAPTAIN, FOUND, DOCTRINE, HOUSES, GEAR, GEAR_KEYS, GUARD, GARRISON, SPY_COVER, SIEGE, SIEGE_STORE, BELL, PATROL, EXPLORE, FEAST, FEED, NEED, WORKS, SIGNAL, COUNTER, COUNTER_AI, UNIT_CLASS, DEFEND_R, WARCRY, COALITION, HEIR, MERC, CAMP } from './config.js';
+import { BUILDINGS, ROUTE, UNITS, NODE_RES, PLAYER, MATS, MINE_MAX_WORKERS, KING, WAGE_FREE, ALL_GOODS, RES_VALUE, CAPTAIN, FOUND, DOCTRINE, HOUSES, GEAR, GEAR_KEYS, GUARD, GARRISON, SPY_COVER, SIEGE, SIEGE_STORE, BELL, PATROL, EXPLORE, FEAST, FEED, NEED, WORKS, SIGNAL, COUNTER, COUNTER_AI, UNIT_CLASS, DEFEND_R, WARCRY, COALITION, HEIR, MERC, CAMP, RELIEF } from './config.js';
 
 const WAR_AFTER_DEFAULT = 600;   // seconds of peace before any house marches on another: time to build an economy and an army first
 const PLAN = [
@@ -296,6 +296,7 @@ function think(game, team, p) {
   raiseWorks(game, team, p, t);
   hireMercs(game, team, p, t);
   makeCamps(game, team);
+  breakSiege(game, team, p, seat, t);
   feedVillages(game, team, p, t);
   answerNeeds(game, team, p, t);
   courtVillages(game, team, p, seat, army, need, t);
@@ -311,7 +312,7 @@ function think(game, team, p) {
   if (atWar || (t > earliest && raised >= 7)) {
     let target = null, bd = -1e9;
     for (const q of game.players) {
-      if (!q.alive || q.team === team || !game.known[team][q.team] || !game.seatOf(q.team)) continue;
+      if (!q.alive || q.team === team || !game.known[team][q.team] || (!game.seatOf(q.team) && game.rel[team][q.team] !== 'war')) continue;   // (T-180: a war on a seatless house goes on: its fugitive king is hunted, huntGoal)
       if (game.truce(team, q.team)) continue;   // the tutorial's truce (T04): the learner is left be
       if (game.rel[team][q.team] === 'alliance') continue;   // oaths are kept (until a leader's temper breaks them)
       const st = stance(game, team, q.team), war = game.rel[team][q.team] === 'war';
@@ -388,7 +389,7 @@ export function townBell(game, team, p, seat, t) {
     if (foes >= BELL.foes && foes > guard * BELL.odds) game.ringBell(team);
     return;
   }
-  if (foes) { p.bellQuiet = null; return; }
+  if (foes || (p.siegeHold != null && p.siegeNear)) { p.bellQuiet = null; return; }   // (T93: a siege camp too strong to break keeps the bell rung)
   if (p.bellQuiet == null) p.bellQuiet = t;
   else if (t - p.bellQuiet >= BELL.quiet) game.allClear(team);
 }
@@ -846,6 +847,53 @@ export function makeCamps(game, team) {
     if (band.length < CAMP.ai) continue;
     if (!game.campWhy(team, band)) { game.applyIntent({ team, type: 'camp', ids: band.map((o) => o.id) }); return; }
   }
+}
+
+// T93: rivals break a siege, the player's alarm (T91) answered. A house reads the foe camps its own eyes have found before its towns (cmem,
+// with the men last seen by each: fog-honest) every RELIEF.look s. The camp nearest its towns first: idle fighters within RELIEF.pull of it
+// sortie with attack-move to burn it when they are enough (RELIEF.min; two for a camp last seen empty) and RELIEF.odds times as strong as
+// what was last seen by it, once a camp each RELIEF.again s. Too strong to break: its idle fighters near the camp shelter in the nearest
+// keep with room (a garrisoned keep shoots, T43; one place kept for the king), the bell rings for a camp at the walls (RELIEF.bell of
+// the seat; townBell keeps it rung while that camp holds), and all come out once no camp too strong to break has been seen in RELIEF.fresh s,
+// or after RELIEF.hold s before one camp (a house does not hide for ever: it musters its host again); the sheltered count toward a sortie.
+export function breakSiege(game, team, p, seat, t) {
+  if (t < (p.reliefLook || 0)) return;
+  p.reliefLook = t + RELIEF.look;
+  const notes = game.siegeCamps(team).sort((a, b) => a.d - b.d || a.id - b.id);
+  const mine = (u) => u.team === team && u.hp > 0 && !u.inside && u.kind !== 'king' && !SIEGE.has(u.kind) && game.ranked(u) && game.fighter(u) && onCall(u);
+  const sheltered = game.units.filter((u) => u.team === team && u.hp > 0 && u.reliefIn != null && u.inside === u.reliefIn);
+  const release = () => { for (const u of game.units) if (u.team === team && u.reliefIn != null) { const k = game.byId.get(u.reliefIn); u.reliefIn = null; if (k && u.inside === k.id) game.eject(u, k); } };
+  let hold = null;
+  for (const n of notes) {
+    const out = game.units.filter((u) => mine(u) && Math.hypot(u.x - n.x, u.y - n.y) <= RELIEF.pull), inn = sheltered.filter((u) => Math.hypot(u.x - n.x, u.y - n.y) <= RELIEF.pull + 10);
+    const pow = [...out, ...inn].reduce((a, u) => a + game.powerOf(u), 0), need = n.men ? RELIEF.min : 2;
+    if (out.length + inn.length >= need && pow >= (n.pow || 0) * RELIEF.odds) {   // (the men in the keep count: strong enough, all go out together)
+      if ((p.sortie?.[n.id] ?? -1e9) > t - RELIEF.again) continue;
+      (p.sortie ||= {})[n.id] = t;
+      for (const u of inn) { const k = game.byId.get(u.reliefIn); u.reliefIn = null; if (k) game.eject(u, k); }
+      const go = [...out, ...inn.filter((u) => !u.inside)];
+      game.setStance(go, 'aggressive'); game.cmdAttackMove(go, n.x, n.y);
+      return;
+    }
+    const since = (p.holdT ||= {})[n.id] ?? t;
+    if (!hold && (n.men || 0) > 0 && t - (n.seen ?? n.t) <= RELIEF.fresh && t - since <= RELIEF.hold) { hold = n; p.holdT[n.id] = since; }   // (a host last seen long ago, or a hold of RELIEF.hold s, keeps nobody in: the house musters again)
+  }
+  for (const k of ['sortie', 'holdT']) if (p[k]) for (const id in p[k]) if (!notes.some((n) => n.id === +id)) delete p[k][id];
+  if (!hold) {   // nothing too strong before our towns: the sheltered come out
+    if (p.siegeHold != null) { p.siegeHold = null; p.siegeNear = false; release(); }
+    return;
+  }
+  if (p.siegeHold != null && p.siegeHold !== hold.id) release();
+  p.siegeHold = hold.id;
+  const keeps = game.kindB(team, 'keep').filter((b) => b.team === team && b.built >= 1 && b.hp > 0 && Math.hypot(b.x - hold.x, b.y - hold.y) <= RELIEF.pull + 10);
+  for (const k of keeps) {
+    let room = game.garrisonCap(k) - k.garrison.length - game.units.filter((u) => u.team === team && u.task.type === 'enter' && u.task.targetId === k.id).length - 1;
+    if (room <= 0) continue;
+    const go = game.units.filter((u) => mine(u) && Math.hypot(u.x - k.x, u.y - k.y) <= RELIEF.pull).sort((a, b) => Math.hypot(a.x - k.x, a.y - k.y) - Math.hypot(b.x - k.x, b.y - k.y) || a.id - b.id);
+    for (const u of go) { if (room <= 0) break; if (game.cmdEnter([u], k)) { u.reliefIn = k.id; room--; } }
+  }
+  p.siegeNear = Math.hypot(hold.x - seat.x, hold.y - seat.y) <= RELIEF.bell;   // (only a camp at the walls rings the bell: serfs kept in for a camp further off starve the house)
+  if (p.bell == null && p.siegeNear) game.ringBell(team);
 }
 
 // T-164: a house whose ruled ground holds nothing left to gather (every tree, grain and ore node on it used up) left its serfs idle for

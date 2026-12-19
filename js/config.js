@@ -493,6 +493,11 @@ export const NEED = { look: 5, max: 3, gap: 300, gain: 8, loss: 5, aiSpare: 100,
 // `home` tiles of the house's own buildings and villages (it is shelter for the field, not a building lot). Rivals make camp in winter when
 // `ai` or more of a host stand in the cold together. A record, not a building: it has no footprint, blocks nobody and needs no serf.
 export const CAMP = { min: 3, cost: { wood: 40 }, raise: 8, r: 6, heal: 0.5, quiet: 6, keep: 30, burn: 2.5, max: 3, gap: 10, home: 12, ai: 3, siege: 18, refund: 0.5 };   // siege: a foe's building or village at war this near makes a siege camp (rivals pitch one in any season, T83 slice 2); refund: share of the timber back when a finished camp is struck by order
+// T93: rivals break a siege. Each `look` s a house answers the foe camps it has seen before its towns (cmem): idle fighters within `pull`
+// tiles of a camp sortie (attack-move) to burn it when there are `min` or more and their power is `odds` times what was last seen by it
+// (men within CAMP.r + `by`); otherwise the idle near it shelter in the nearest keep with room (it shoots, T43) and the bell rings for a
+// camp within `bell` tiles of the seat; they come out when no camp too strong to break has been seen in `fresh` s. One sortie a camp each `again` s.
+export const RELIEF = { look: 5, pull: 28, min: 3, odds: 1.3, by: 3, bell: 14, again: 45, fresh: 60, hold: 90 };   // fresh: a strong camp unseen this long holds nobody in; hold: the longest a house shelters before one camp
 export const SEASON = {
   len: 150, warn: 45, aiStore: 1.2, aiLead: 60,
   field: { r: 18, hurt: 0.004, floor: 0.4 },

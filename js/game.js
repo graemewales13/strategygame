@@ -9,7 +9,7 @@ import {
   INFLUENCE, LOYALTY_RATE, FREE_RATE, TOWN_RANGE, VILLAGE_SIZE, SUBMIT_LOYALTY, SPY_RATE, SPY_CATCH, SPY_INTEL, SPY_WATCH, RETREAT, SPY_COVER, REPAIR, DIFFICULTY, HANDICAP, LEVEL_KEYS, WAR_MIN,
   VILLAGE_KINDS, DEMOLISH, RANKS, RANK_BONUS, XP, KING, TEMPERS, SALLY, STANCES, STANCE, FORMATIONS, FORMATION, DEFEND_R, BUILD_GAP, RELATIONS, DEFAULT_RELATION, RES, MATS, ALL_GOODS, MINE_RATE, MINE_MAX_WORKERS, MINE_JOBS, SMELT, ARMS_STEEL, SCI_SILVER, SCIENCE, WARE_JOY, GOOD_LABEL,
   counterOf, UNIT_CLASS, ARMY_SEEN, NOT_ARMY, MINEABLE, CAMEL_CAP, ROUTE_STOPS, ROUTE, WAREHOUSE_CAP, WAREHOUSE_KEEP, WAREHOUSE_GOODS, MARKET_RADIUS, DISTRICT, LINKS, SHELF_CAP, SHELF_RESERVE, SPY_FEE, PROCESSED,
-  FOUND, COALITION, HOME_POP, INFLUENCE_HOME, DRAFT, SACK, GARRISON, VILLAGE_GARRISON, BUILDERS, DRILL, LEVY, TAVERN_ROSTER, TAVERN_REFRESH, WAYPOINTS, WANDERER_NAMES, TRAITS, ASK_DELAY, NEED, LEARNING, TECH, TECH_KEYS, TUTOR_FOE, MEDICINE, FORGE_RESERVE, GEAR, GEAR_KEYS, REFIT, CRAFT_QUEUE, FARLANDS, FARLAND_CHANCE, PERK, DEEDS, CAPTAIN, packWords, SIEGE, SIEGE_STORE, SITE_FRAGILE, BELL, KEEP_ARROWS, EXPLORE, TRAIN, unitPlural, FEAST, FEED, SIGNAL, WARCRY, routWords, BATTLE, BATTLE_CLASS, AFTERMATH, WAR_BOOK, CEDE, HEIR, HEIR_TRAITS, WORKS, MERC, CAMP } from './config.js';
+  FOUND, COALITION, HOME_POP, INFLUENCE_HOME, DRAFT, SACK, GARRISON, VILLAGE_GARRISON, BUILDERS, DRILL, LEVY, TAVERN_ROSTER, TAVERN_REFRESH, WAYPOINTS, WANDERER_NAMES, TRAITS, ASK_DELAY, NEED, LEARNING, TECH, TECH_KEYS, TUTOR_FOE, MEDICINE, FORGE_RESERVE, GEAR, GEAR_KEYS, REFIT, CRAFT_QUEUE, FARLANDS, FARLAND_CHANCE, PERK, DEEDS, CAPTAIN, packWords, SIEGE, SIEGE_STORE, SITE_FRAGILE, BELL, KEEP_ARROWS, EXPLORE, TRAIN, unitPlural, FEAST, FEED, SIGNAL, WARCRY, routWords, BATTLE, BATTLE_CLASS, AFTERMATH, WAR_BOOK, CEDE, HEIR, HEIR_TRAITS, WORKS, MERC, CAMP, RELIEF } from './config.js';
 import { createMap } from './map.js';
 import { makeUnit, makeBuilding, makeVillage, distTo, dist } from './entities.js';
 import { updateAI, answerFlare } from './ai.js';
@@ -111,7 +111,7 @@ export class Game {
     this.warBook = {}; this.warsPast = [];   // every war under way, by pair, and the last wars ended (T71; panels only)
     this.coalitions = []; this.wrongs = {}; this.coalEnd = {}; this.nextCoalition = 0; this._coalT = 0;   // coalition wars and the wrongs they avenge (T66)
     this.camps = []; this.nextCamp = 1;   // field camps in the open (T83): { id, team, x, y, t0, built, emptyT }
-    this.cmem = Array.from({ length: n }, () => ({}));   // the foes' siege camps each house has seen before its towns, by camp id (T91; panels and the alarm only, never read by a rule)
+    this.cmem = Array.from({ length: n }, () => ({}));   // the foes' siege camps each house has seen before its towns, by camp id, with the men last seen by each (T91; the rivals' answer reads it, T93)
     this.walk = new Uint8Array(this.W * this.H);
     this.block = new Uint8Array(this.W * this.H);
 
@@ -1240,18 +1240,27 @@ export class Game {
       const m = this.cmem[t]; if (!m || !this.players[t]?.alive) continue;
       for (const id in m) {
         const n = m[id], c = this.camps.find((x) => x.id === +id);
-        if (!this.isEnemy(t, n.team)) { delete m[id]; continue; }
-        if (c) { if (this.canSee(t, c.x, c.y)) n.built = c.built >= 1; continue; }
+        if (!this.isEnemy(t, n.team) || !this.players[n.team]?.alive) { delete m[id]; continue; }
+        if (c) { if (this.canSee(t, c.x, c.y)) { n.built = c.built >= 1; n.seen = this.time; Object.assign(n, this.campHost(t, c)); } continue; }
         if (this.canSee(t, n.x, n.y)) delete m[id];   // the ground is empty now
       }
       for (const c of this.camps) {
         if (m[c.id] || !this.isEnemy(t, c.team) || !this.canSee(t, c.x, c.y)) continue;
         const at = this.campBefore(t, c.x, c.y); if (!at) continue;
         const vil = at.type === 'village', before = vil ? at.name : `your ${BUILDINGS[at.kind].label.toLowerCase()}`;
-        m[c.id] = { team: c.team, x: c.x, y: c.y, t: this.time, before, d: Math.round(Math.max(0, Math.hypot(at.x - c.x, at.y - c.y) - (vil ? 0 : (at.size || 0) / 2))), built: c.built >= 1 };
+        m[c.id] = { team: c.team, x: c.x, y: c.y, t: this.time, before, d: Math.round(Math.max(0, Math.hypot(at.x - c.x, at.y - c.y) - (vil ? 0 : (at.size || 0) / 2))), built: c.built >= 1, seen: this.time, ...this.campHost(t, c) };
         if (t === PLAYER) this.log(PLAYER, `${this.players[c.team]?.name || 'A foe'} ${c.built >= 1 ? 'has pitched' : 'is pitching'} a camp before ${before}, ${m[c.id].d} tiles off: a siege is coming. Burn it while none of theirs stands by it, or meet them before they move.`, 'bad', c, { ping: true });
       }
     }
+  }
+  // T93: the men of a camp's house that `team`'s eyes see standing by it (within CAMP.r + RELIEF.by), and their strength, as last seen
+  campHost(team, c) {
+    let men = 0, pow = 0;
+    for (const u of this.unitsNear(c.x, c.y, CAMP.r + RELIEF.by)) {
+      if (u.hp <= 0 || u.inside || u.team !== c.team || !this.ranked(u) || Math.hypot(u.x - c.x, u.y - c.y) > CAMP.r + RELIEF.by || !this.canSee(team, u.x, u.y)) continue;
+      men++; pow += this.powerOf(u);
+    }
+    return { men, pow: Math.round(pow) };
   }
   // T91: the siege camps a house has seen before its towns and still knows of, nearest-first per foe (for the Council)
   siegeCamps(team, foe = null) {
@@ -4782,6 +4791,7 @@ export class Game {
     for (const q of this.players) if (q.team !== team && this.warOf(team, q.team)) this.closeWar(team, q.team, p.lineEndedBy === q.team ? 'ended' : 'fell');   // (T71)
     for (const u of this.units) if (u.team === team) u.hp = 0;
     for (const b of this.buildings) if (b.team === team) b.hp = 0;
+    this.camps = this.camps.filter((c) => c.team !== team);   // T-178: a fallen house's camps go with it (and every house's word of them, in campWord)
     for (const v of this.villages) if (v.owner === team) { v.owner = -1; this._vOwn = null; v.loyalty = 25; v.lean = -1; this.heardOf(v); }
     this.log(PLAYER, team === PLAYER ? 'Your house has fallen.' : `${p.name} has fallen.`, team === PLAYER ? 'bad' : 'good');
     this.cleanup();
