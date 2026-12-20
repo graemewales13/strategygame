@@ -1441,6 +1441,37 @@ export class Game {
     return true;
   }
 
+  // T94: a besieged house calls its allies, once a camp (breakSiege, when its men shelter before a camp too strong to break). An AI ally at
+  // war with the besiegers and not itself shut in by a siege sends the soldiers it can spare to the camp (dip.judge 'flare' and answerFlare,
+  // the signal's rules, the reach RELIEF.call); the player, if an ally, gets a letter naming the camp and the town with a Go there in the
+  // Council and the log, and the camp is marked on his map as an ally's signal. Returns the answers [{ team, ids }].
+  callRelief(team, n) {
+    const p = this.players[team], to = this.alliesOf(team), foe = n.team, x = n.x, y = n.y;
+    if (!p?.alive || !to.length || !this.alive(foe)) return [];
+    const before = String(n.before || 'our town').replace(/^your /, 'our ');
+    const f = p.flare = { x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100, t: this.time, to, answers: [], siege: true };
+    const lord = `${dip.leaderName(this, team)} of ${HOUSES[team].short}`;
+    for (const a of to) {
+      if (!this.players[a].ai) {
+        const text = `${lord}: "${HOUSES[foe].short} lays siege to ${before}; their camp is too strong for us to break. Come to our relief, friend." The camp is marked on your map.`;
+        dip.record(this, team, a, 'siege', text, 'note'); this.letters[0].at = { x: f.x, y: f.y };
+        if (a === PLAYER) { this.log(PLAYER, text, 'warn', f, { ping: true }); this.sfx('horn', x, y); }
+        continue;
+      }
+      const who = `${dip.leaderName(this, a)} of ${HOUSES[a].short}`, seat = this.seatOf(a);
+      let j = dip.judge(this, 'flare', team, a, { foe, x, y });
+      if (j.ok && this.players[a].siegeHold != null) j = { ok: false, why: `${who} is shut in by a siege of his own` };
+      else if (j.ok && seat && Math.hypot(seat.x - x, seat.y - y) > RELIEF.call * this.W) j = { ok: false, why: `${who}: "${before[0].toUpperCase() + before.slice(1)} is too far from my halls."` };
+      const ans = j.ok ? answerFlare(this, a, x, y) : { ids: [], why: j.why };
+      if (ans.ids.length) {
+        f.answers.push({ team: a, ids: ans.ids, foe });
+        this.opinionShift(team, a, SIGNAL.thanks, 'came to break a siege');
+        dip.record(this, a, team, 'flare', `${who} sends ${ans.ids.length} soldier${ans.ids.length === 1 ? '' : 's'} to break the siege of ${before} by ${HOUSES[foe].short}.`, 'accepted');
+      } else dip.record(this, a, team, 'flare', j.ok ? `${who} ${ans.why}.` : `${who} cannot break the siege of ${before}: ${j.why}`, 'declined');
+    }
+    return f.answers.map((a) => ({ team: a.team, ids: a.ids }));
+  }
+
   // The signals the player sees (drawn on the field and minimap, never read by the rules): his own, and his allies' that called him; each
   // { team, x, y, age, bands: [{ team, x, y }] }, a band being the middle of an answering ally's soldiers still marching to the mark.
   shownFlares(viewer = PLAYER) {

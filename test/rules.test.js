@@ -3834,3 +3834,38 @@ test('rivals break a siege (T93): a foe camp a rival has seen before its towns i
   assert.ok(!inK.inside && inK.reliefIn == null && inK.task.type === 'amove', 'out of the keep and on the sortie'); assert.ok(out.every((u) => u.task.type === 'amove'));
   assert.ok(readFileSync(new URL('../js/ai.js', import.meta.url), 'utf8').includes('breakSiege(game, team, p, seat, t);'), 'the rivals answer each turn');
 });
+test('a besieged house calls its allies (T94): a rival shut in by a camp too strong to break writes once a camp to each ally; an AI ally at war with the besiegers sends its spare host, the player gets a letter with Go there; saved', () => {
+  const g = new Game({ seed: 8, houses: 4, ai: false, size: MAP_SIZES.small }), s1 = g.seatOf(1), s2 = g.seatOf(2), p1 = g.players[1];
+  for (const a of [0, 1, 2, 3]) for (const b of [0, 1, 2, 3]) if (a !== b) g.known[a][b] = true;
+  g.setRelation(1, 2, 'alliance'); g.setRelation(1, PLAYER, 'alliance'); g.setRelation(3, 1, 'war'); g.setRelation(3, 2, 'war'); g.players[3].wood = 300;
+  const band = [0, 1, 2, 3, 4, 5].map((i) => g.addUnit('footman', 3, s1.x + 8 + (i % 3) * 0.8, s1.y + 8 + Math.floor(i / 3)));
+  const c = g.makeCamp(3, band); assert.ok(c, 'the besiegers camp'); c.built = 1;
+  const guard = [0, 1].map((i) => g.addUnit('footman', 1, s1.x - 3 + i, s1.y + 4));
+  const host = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => g.addUnit('footman', 2, s2.x - 4 + i, s2.y + 5)); g._ug = null;
+  g.updateVisibility(true); g.campWord(); assert.equal(g.cmem[1][c.id].men, 6);
+  const before = g.letters.length;
+  p1.reliefLook = 0; breakSiege(g, 1, p1, s1, g.time); assert.equal(p1.siegeHold, c.id, 'too strong: shut in');
+  const sent = host.filter((u) => u.task.type === 'amove');
+  assert.ok(sent.length >= CONFIG.SIGNAL.min && sent.every((u) => Math.hypot(u.task.x - c.x, u.task.y - c.y) < CONFIG.SIGNAL.r), 'the ally marches on the camp: ' + host.map((u) => u.task.type).join());
+  assert.ok(host.length - sent.length >= CONFIG.SIGNAL.keep, 'a home guard kept');
+  const mine = g.letters.find((l) => l.kind === 'siege' && l.to === PLAYER);
+  assert.ok(mine && mine.at && Math.abs(mine.at.x - c.x) < 0.01 && /siege/.test(mine.text), 'the player is called with the spot');
+  assert.ok(g.events.some((e) => e.team === PLAYER && e.at && e.ping && /relief/.test(e.text)), 'in the log with a ping');
+  assert.ok(g.shownFlares(PLAYER).some((f) => f.team === 1), 'marked on the player\'s map as an ally\'s signal');
+  assert.ok(g.letters.some((l) => l.kind === 'flare' && l.from === 2 && l.state === 'accepted'));
+  // once a camp
+  const n = g.letters.length; assert.ok(n > before);
+  for (const u of host) { u.task = { type: 'idle' }; u.path = []; }
+  p1.reliefLook = 0; breakSiege(g, 1, p1, s1, g.time + 6); assert.equal(g.letters.length, n, 'not called again: ' + JSON.stringify(g.letters.slice(0, 3))); assert.ok(host.every((u) => u.task.type === 'idle'));
+  const r = new Game({ seed: 1, houses: 4, ai: false, size: MAP_SIZES.small }).restore(JSON.parse(JSON.stringify(g.serialize())));
+  assert.ok(r.players[1].siegeCall[c.id] != null && r.letters.find((l) => l.kind === 'siege').at, 'saved');
+  // an ally not at war with the besiegers will not come, and says why
+  const h = new Game({ seed: 8, houses: 4, ai: false, size: MAP_SIZES.small });
+  for (const a of [0, 1, 2, 3]) for (const b of [0, 1, 2, 3]) if (a !== b) h.known[a][b] = true;
+  h.setRelation(1, 2, 'alliance'); h.setRelation(3, 1, 'war');
+  const hh = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => h.addUnit('footman', 2, h.seatOf(2).x - 4 + i, h.seatOf(2).y + 5)); h._ug = null;
+  const ans = h.callRelief(1, { team: 3, x: s1.x + 8, y: s1.y + 8, before: 'your keep' });
+  assert.equal(ans.length, 0); assert.ok(hh.every((u) => u.task.type === 'idle'));
+  assert.ok(h.letters.some((l) => l.kind === 'flare' && l.from === 2 && l.state === 'declined' && /not at war/.test(l.text)), JSON.stringify(h.letters));
+  assert.ok(readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8').includes('l.at ? `<button class="lgo" data-act="bgo"') && readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8').includes('data-act="campcall"'), 'Go there on the letter; T-181 Call allies on the player\'s siege camp row');
+});

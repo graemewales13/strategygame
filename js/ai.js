@@ -878,13 +878,14 @@ export function breakSiege(game, team, p, seat, t) {
     const since = (p.holdT ||= {})[n.id] ?? t;
     if (!hold && (n.men || 0) > 0 && t - (n.seen ?? n.t) <= RELIEF.fresh && t - since <= RELIEF.hold) { hold = n; p.holdT[n.id] = since; }   // (a host last seen long ago, or a hold of RELIEF.hold s, keeps nobody in: the house musters again)
   }
-  for (const k of ['sortie', 'holdT']) if (p[k]) for (const id in p[k]) if (!notes.some((n) => n.id === +id)) delete p[k][id];
+  for (const k of ['sortie', 'holdT', 'siegeCall']) if (p[k]) for (const id in p[k]) if (!notes.some((n) => n.id === +id)) delete p[k][id];
   if (!hold) {   // nothing too strong before our towns: the sheltered come out
     if (p.siegeHold != null) { p.siegeHold = null; p.siegeNear = false; release(); }
     return;
   }
   if (p.siegeHold != null && p.siegeHold !== hold.id) release();
   p.siegeHold = hold.id;
+  if ((p.siegeCall ||= {})[hold.id] == null) { p.siegeCall[hold.id] = t; game.callRelief(team, hold); }   // T94: and calls its allies, once a camp
   const keeps = game.kindB(team, 'keep').filter((b) => b.team === team && b.built >= 1 && b.hp > 0 && Math.hypot(b.x - hold.x, b.y - hold.y) <= RELIEF.pull + 10);
   for (const k of keeps) {
     let room = game.garrisonCap(k) - k.garrison.length - game.units.filter((u) => u.team === team && u.task.type === 'enter' && u.task.targetId === k.id).length - 1;

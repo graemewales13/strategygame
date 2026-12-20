@@ -78,6 +78,11 @@ const { chromium } = require('playwright');
     if (bt) bt.scrollIntoView(); return { row: !!e, btn: bt ? bt.textContent : null }; });
   ok.push(['the Council war row names the siege camp with a Camp before button', cw.row && !!cw.btn, JSON.stringify(cw)]);
   if (process.argv[4]) { await p.waitForTimeout(300); await p.screenshot({ path: process.argv[4] }); }
+  // T-181: with an ally, the row has Call allies, and a click signals them to the camp
+  await p.evaluate(() => { const { game: g, ui } = window.__seven; const a = g.players.findIndex((q, i) => i > 0 && q.alive && i !== window.__foe); g.known[0][a] = g.known[a][0] = true; g.setRelation(0, a, 'alliance'); ui.toggleCouncil(); ui.toggleCouncil(); });
+  await p.waitForTimeout(800);
+  const call = await p.evaluate(() => { const g = window.__seven.game, bt = [...document.querySelectorAll('#council .wrow button')].find((x) => /Call allies/.test(x.textContent)); if (!bt) return { btn: false }; bt.click(); const c = g.camps.find((x) => x.team === window.__foe), f = g.players[0].flare; return { btn: true, flare: !!f && !!c && Math.hypot(f.x - c.x, f.y - c.y) < 0.5 }; });
+  ok.push(['with an ally, the siege camp row has Call allies and it signals the camp (T-181)', call.btn && call.flare, JSON.stringify(call)]);
   for (const [k, v, why] of ok) console.log(v ? 'ok  ' : 'FAIL', k, v ? '' : why || '');
   console.log('errors', JSON.stringify(errs)); await b.close(); process.exit(errs.length || ok.some(([, v]) => !v) ? 1 : 0);
 })();

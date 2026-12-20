@@ -844,6 +844,7 @@ export class UI {
       case 'council': this.toggleCouncil(d.team != null ? +d.team : null); break;
       case 'councilclose': this.councilOpen = false; $('council').classList.add('hidden'); break;
       case 'bgo': this.r.centerOn(+d.x, +d.y); break;
+      case 'campcall': this.signalAt(+d.x, +d.y); this.r.centerOn(+d.x, +d.y); break;   // T-181: the player's siege camp row calls his allies, as the rivals now do (T94)
       case 'heir': { const r = this.host.send({ type: 'heir', index: +d.i }); if (!r && g.diploNote) this.toast(g.diploNote, 'warn'); break; }   // T65: name the heir-apparent   // a battle report's spot (T63)
       case 'hire': { const b = this.selEntity(); if (b) this.host.send({ type: 'hire', buildingId: b.id, index: +d.i }); break; }
       case 'leave': { const b = this.selEntity(); if (b) this.host.send({ type: 'leave', buildingId: b.id }); break; }
@@ -979,7 +980,7 @@ export class UI {
   letterRow(l) {
     const mine = l.to === PLAYER || l.from === PLAYER;
     const s = { open: 'waiting', accepted: 'accepted', declined: 'declined', ignored: 'lapsed', lapsed: 'lapsed', note: '' }[l.state] || '';
-    return `<div class="lrow ${l.state}"><span class="lt">${Math.floor(l.t / 60)}:${String(Math.floor(l.t % 60)).padStart(2, '0')}</span><span class="lx">${esc(l.text)}</span>${s ? `<em>${s}</em>` : ''}</div>`;
+    return `<div class="lrow ${l.state}"><span class="lt">${Math.floor(l.t / 60)}:${String(Math.floor(l.t % 60)).padStart(2, '0')}</span><span class="lx">${esc(l.text)}</span>${s ? `<em>${s}</em>` : ''}${l.at ? `<button class="lgo" data-act="bgo" data-x="${l.at.x}" data-y="${l.at.y}" title="Show the spot">Go there</button>` : ''}</div>`;   // (T94: an ally's call to a siege)
   }
   councilHtml() {
     const g = this.game;
@@ -1007,7 +1008,7 @@ export class UI {
       const W = warWords(g, w);
       html += `<div class="wrow"><div class="wtop">${uiImg('marks', 'war', '⚔', 'tico')} <b>${esc(W.title)}</b> <small>${esc(W.since)}</small> <span class="wv ${W.verdict.cls}" data-tip="${encodeURIComponent(`<b>How the war goes</b><br>Each side's losses: men by their worth, ${CEDE.razed} a building razed, ${CEDE.village} a village taken, ${CEDE.king} a king slain. A side that lost ${WAR_BOOK.won} times what the other did is losing. A house that lost ${CEDE.lead} times what you did (and at least ${CEDE.floor}) will cede a village for peace.`)}">${esc(W.verdict.text)}</span></div>`
         + `<div class="wsides">${esc(W.sides)}</div>${W.lines.map((l) => `<div class="wl">${esc(l)}</div>`).join('')}`
-        + (W.spots.length || W.camps.length ? `<div class="wspots">${W.camps.map((n) => `<button class="dbtn sm" data-act="bgo" data-x="${n.x}" data-y="${n.y}" title="Show the camp (seen at ${Math.floor(n.t / 60)}:${String(Math.floor(n.t % 60)).padStart(2, '0')}, ${n.d} tiles from ${esc(n.before)})">${CAMP_GLYPH()} Camp before ${esc(n.before)}</button>`).join('')}${W.spots.map((b) => `<button class="dbtn sm" data-act="bgo" data-x="${b.x}" data-y="${b.y}" title="Show the spot">Battle at ${Math.floor(b.t / 60)}:${String(Math.floor(b.t % 60)).padStart(2, '0')}</button>`).join('')}</div>` : '') + '</div>';
+        + (W.spots.length || W.camps.length ? `<div class="wspots">${W.camps.map((n) => `<button class="dbtn sm" data-act="bgo" data-x="${n.x}" data-y="${n.y}" title="Show the camp (seen at ${Math.floor(n.t / 60)}:${String(Math.floor(n.t % 60)).padStart(2, '0')}, ${n.d} tiles from ${esc(n.before)})">${CAMP_GLYPH()} Camp before ${esc(n.before)}</button>${g.flareTo(PLAYER).length ? `<button class="dbtn sm" data-act="campcall" data-x="${n.x}" data-y="${n.y}" title="Signal your allies (and a coalition you lead) to this camp, as Alt-click on it would: each answers with the soldiers it can spare, or says why not (T-181)">Call allies</button>` : ''}`).join('')}${W.spots.map((b) => `<button class="dbtn sm" data-act="bgo" data-x="${b.x}" data-y="${b.y}" title="Show the spot">Battle at ${Math.floor(b.t / 60)}:${String(Math.floor(b.t % 60)).padStart(2, '0')}</button>`).join('')}</div>` : '') + '</div>';
     }
     if (!wars.length) html += '<div class="hint">You are at war with nobody. A war you fight is followed here: battles won and lost, the dead, villages and kings.</div>';
     if (past.length) html += past.slice(0, 4).map((p) => `<div class="lrow ${p.cls === 'good' ? 'accepted' : p.cls === 'bad' ? 'declined' : 'note'}"><span class="lx">${esc(p.text)}</span><em>ended</em></div>`).join('');
