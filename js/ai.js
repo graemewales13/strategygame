@@ -4,7 +4,7 @@
 
 import { deliberate, DIPLO, stance, pressWar, STANCE, coalitionOf } from './diplomacy.js';
 import { curveAt, blendPlan, lerp, clamp } from './learn.js';
-import { BUILDINGS, ROUTE, UNITS, NODE_RES, PLAYER, MATS, MINE_MAX_WORKERS, KING, WAGE_FREE, ALL_GOODS, RES_VALUE, CAPTAIN, FOUND, DOCTRINE, HOUSES, GEAR, GEAR_KEYS, GUARD, GARRISON, SPY_COVER, SIEGE, SIEGE_STORE, BELL, PATROL, EXPLORE, FEAST, FEED, NEED, WORKS, SIGNAL, COUNTER, COUNTER_AI, UNIT_CLASS, DEFEND_R, WARCRY, COALITION, HEIR, MERC, CAMP, RELIEF } from './config.js';
+import { BUILDINGS, ROUTE, UNITS, NODE_RES, PLAYER, MATS, MINE_MAX_WORKERS, KING, WAGE_FREE, ALL_GOODS, RES_VALUE, CAPTAIN, FOUND, DOCTRINE, HOUSES, GEAR, GEAR_KEYS, GUARD, GARRISON, SPY_COVER, SIEGE, SIEGE_STORE, BELL, PATROL, EXPLORE, FEAST, FEED, NEED, WORKS, SIGNAL, COUNTER, COUNTER_AI, UNIT_CLASS, DEFEND_R, WARCRY, COALITION, HEIR, MERC, CAMP, RELIEF, SHRINE } from './config.js';
 
 const WAR_AFTER_DEFAULT = 600;   // seconds of peace before any house marches on another: time to build an economy and an army first
 const PLAN = [
@@ -297,6 +297,7 @@ function think(game, team, p) {
   hireMercs(game, team, p, t);
   makeCamps(game, team);
   breakSiege(game, team, p, seat, t);
+  guardShrines(game, team, p, seat, t);
   feedVillages(game, team, p, t);
   answerNeeds(game, team, p, t);
   courtVillages(game, team, p, seat, army, need, t);
@@ -895,6 +896,25 @@ export function breakSiege(game, team, p, seat, t) {
   }
   p.siegeNear = Math.hypot(hold.x - seat.x, hold.y - seat.y) <= RELIEF.bell;   // (only a camp at the walls rings the bell: serfs kept in for a camp further off starve the house)
   if (p.bell == null && p.siegeNear) game.ringBell(team);
+}
+
+// T82: a rival sends a small guard to a sacred site: the nearest one within SHRINE.ai.reach of its seat that stands free or is held by a house
+// it is at war with (never an ally's or a friend's at peace), once each SHRINE.ai.again s, from SHRINE.ai.after s, when it keeps SHRINE.ai.spare
+// idle fighters besides; the guard walks there with attack-move and stands (idle on the site, it is on call for the house's next muster).
+export function guardShrines(game, team, p, seat, t) {
+  const A = SHRINE.ai;
+  if (!game.shrines?.length || t < A.after || t < (p.shrineLook || 0)) return;
+  p.shrineLook = t + A.look;
+  const want = game.shrines.filter((s) => (s.holder === -1 || game.isEnemy(team, s.holder)) && Math.hypot(s.x - seat.x, s.y - seat.y) <= A.reach && (p.shrineGo?.[s.id] ?? -1e9) <= t - A.again)
+    .sort((a, b) => Math.hypot(a.x - seat.x, a.y - seat.y) - Math.hypot(b.x - seat.x, b.y - seat.y) || a.id - b.id);
+  const s = want[0]; if (!s) return;
+  if ((game.shrineMen(s)[team] || 0) > 0) return;   // (its men are there already: they are taking it)
+  const idle = game.units.filter((u) => u.team === team && u.hp > 0 && !u.inside && u.kind !== 'king' && !SIEGE.has(u.kind) && game.ranked(u) && game.fighter(u) && u.task.type === 'idle' && u.reliefIn == null)
+    .sort((a, b) => Math.hypot(a.x - s.x, a.y - s.y) - Math.hypot(b.x - s.x, b.y - s.y) || a.id - b.id);
+  if (idle.length < A.guard + A.spare) return;
+  const go = idle.slice(0, A.guard);
+  (p.shrineGo ||= {})[s.id] = t;
+  game.setStance(go, 'aggressive'); game.cmdAttackMove(go, s.x, s.y + SHRINE.size);
 }
 
 // T-164: a house whose ruled ground holds nothing left to gather (every tree, grain and ore node on it used up) left its serfs idle for

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { HOUSES, MAP_W, MAP_SIZES } from '../js/config.js';
 import { Game } from '../js/game.js';
-import { makeCamps as aiMakeCamps, reachForWork, breakSiege } from '../js/ai.js';
+import { makeCamps as aiMakeCamps, reachForWork, breakSiege, guardShrines } from '../js/ai.js';
+import { shrineRows, shrineWords, shrineTip } from '../js/shrines.js';
 import { treasury, huntGoal, updateAI, findSpot, townBell, patrolBounds, exploreAbroad, holdFeast, feedVillages, answerNeeds, regroup, warCry as aiWarCry, noteFoes, answerMix } from '../js/ai.js';
 import { Renderer } from '../js/render.js';
 import { OBJECTIVES } from '../js/objectives.js';
@@ -3868,4 +3869,84 @@ test('a besieged house calls its allies (T94): a rival shut in by a camp too str
   assert.equal(ans.length, 0); assert.ok(hh.every((u) => u.task.type === 'idle'));
   assert.ok(h.letters.some((l) => l.kind === 'flare' && l.from === 2 && l.state === 'declined' && /not at war/.test(l.text)), JSON.stringify(h.letters));
   assert.ok(readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8').includes('l.at ? `<button class="lgo" data-act="bgo"') && readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8').includes('data-act="campcall"'), 'Go there on the letter; T-181 Call allies on the player\'s siege camp row');
+});
+
+test('sacred sites (T82): placed from the map alone between the houses, clear of villages, ore and water; held by presence, contested, freed then taken; coin and loyalty to the holder; saved; a fallen house lets go; rivals send a guard', () => {
+  const S = CONFIG.SHRINE;
+  for (const [size, houses] of [[160, 3], [320, 6]]) {
+    const g = new Game({ seed: 5, houses, ai: false, size }), want = Object.entries(S.count).find(([w]) => size <= +w)[1];
+    assert.equal(g.shrines.length, want, `${want} sites on a ${size} board`);
+    const again = new Game({ seed: 5, houses, ai: false, size });
+    assert.deepEqual(again.shrines.map((s) => [s.tx, s.ty]), g.shrines.map((s) => [s.tx, s.ty]), 'the same seed, the same sites');
+    assert.equal(again.rndA, g.rndA); assert.equal(again.rollA, g.rollA);
+    for (const s of g.shrines) {
+      for (let y = s.ty; y < s.ty + s.size; y++) for (let x = s.tx; x < s.tx + s.size; x++) { assert.equal(g.walk[y * g.W + x], 0, 'its stones block the ground'); assert.notEqual(g.terrain[y * g.W + x], CONFIG.T_WATER); }
+      for (const v of g.villages) assert.ok(Math.max(s.tx - (v.tx + v.size), v.tx - (s.tx + s.size), s.ty - (v.ty + v.size), v.ty - (s.ty + s.size)) >= S.vil, 'clear of villages');
+      for (const st of g.map.starts.slice(0, houses)) assert.ok(Math.hypot(st[0] - s.x, st[1] - s.y) >= size * S.start - 2, 'far from every home');
+      let open = 0; for (let y = s.ty - 1; y <= s.ty + s.size; y++) for (let x = s.tx - 1; x <= s.tx + s.size; x++) if (g.walk[y * g.W + x]) open++;
+      assert.equal(open, (s.size + 2) ** 2 - s.size ** 2, 'open ground all round it');
+    }
+    for (const a of g.shrines) for (const b of g.shrines) if (a !== b) assert.ok(Math.hypot(a.tx - b.tx, a.ty - b.ty) >= size * S.gap);
+  }
+  assert.equal(new Game({ seed: 5, houses: 3, ai: false, size: 160, tutorial: true }).shrines.length, 0, 'none in the tutorial');
+  const g = new Game({ seed: 5, houses: 3, ai: false, size: 160 }), s = g.shrines[0], p = g.players[PLAYER];
+  // nothing may be raised on or flush against it
+  const nearT = g.canPlace(PLAYER, 'cottage', s.tx + s.size, s.ty);
+  assert.ok(!nearT.ok);
+  // taken by one house alone in S.take seconds; serfs do not count
+  const serf = g.addUnit('serf', PLAYER, s.x, s.y + s.size); for (let i = 0; i < 60; i++) g.updateShrines(0.5);
+  assert.equal(s.holder, -1, 'a serf takes nothing');
+  serf.hp = 0;
+  const mine = [0, 1].map((i) => g.addUnit('footman', PLAYER, s.x - 1 + i * 2, s.y + s.size));
+  for (let i = 0; i < S.take * 2 - 1; i++) g.updateShrines(0.5);
+  assert.equal(s.holder, -1); assert.equal(s.who, PLAYER); assert.ok(s.prog > 0.9);
+  g.updateVisibility(true); assert.match(shrineWords(g, s).state, /you are taking it/);
+  g.updateShrines(0.5); g.updateShrines(0.5);
+  assert.equal(s.holder, PLAYER, 'taken');
+  assert.ok(g.events.some((e) => /Your men hold the/.test(e.text)));
+  // the holder's coin and his villages' loyalty
+  const gold0 = p.gold, home = g.villagesOf(PLAYER)[0]; home.loyalty = 50;
+  const homeNear = Math.hypot(home.x - s.x, home.y - s.y) <= S.near;
+  g.updateShrines(0.5); g.updateShrines(0.5);
+  assert.ok(Math.abs(p.gold - gold0 - S.coin) < 1e-6, 'pilgrims pay the holder');
+  assert.equal(home.loyalty > 50, homeNear);
+  // a foe there too: contested, nothing moves
+  const foe = g.addUnit('footman', 1, s.x + 1, s.y - 1); g.updateShrines(0.5);
+  assert.ok(s.contest); assert.equal(s.holder, PLAYER); assert.equal(s.prog, 1);
+  // the foe alone: frees it, then takes it
+  for (const u of mine) u.hp = 0;
+  for (let i = 0; i < S.take * 2 + 1; i++) g.updateShrines(0.5);
+  assert.equal(s.holder, -1, 'freed first'); assert.equal(s.who, 1);
+  assert.ok(g.whyOp && JSON.stringify(g.whyOp).includes('drove us from'), 'at peace, a wrong the holder remembers');
+  assert.ok(g.events.some((e) => /driven your men from/.test(e.text)));
+  for (let i = 0; i < S.take * 2 + 1; i++) g.updateShrines(0.5);
+  assert.equal(s.holder, 1, 'then taken');
+  assert.equal(shrineRows(g, PLAYER).length >= 0, true); assert.match(shrineTip(g, s), /Sacred site/);
+  // saved and restored, stones and all
+  const g2 = new Game({ seed: 5, houses: 3, ai: false, size: 160 }).restore(JSON.parse(JSON.stringify(g.serialize())));
+  assert.deepEqual(g2.shrines, g.shrines); assert.equal(g2.walk[s.ty * g.W + s.tx], 0);
+  // an older save with no sites keeps none (its buildings may stand where they would be)
+  const d = JSON.parse(JSON.stringify(g.serialize())); delete d.shrines;
+  const g3 = new Game({ seed: 5, houses: 3, ai: false, size: 160 }).restore(d);
+  assert.equal(g3.shrines.length, 0); assert.equal(g3.walk[s.ty * g.W + s.tx], g.terrain[s.ty * g.W + s.tx] === CONFIG.T_ROCK ? 0 : 1);
+  // a fallen house lets go
+  foe.hp = 0; g.eliminate(1); assert.equal(s.holder, -1); assert.equal(s.who, -1); assert.equal(s.prog, 0);
+  // a rival sends a guard of SHRINE.ai.guard to the nearest site in reach once it keeps SHRINE.ai.spare idle besides
+  const h = new Game({ seed: 5, houses: 3, ai: false, size: 160 }), team = 2, hp = h.players[team], seat = h.seatOf(team);
+  const site = h.shrines.slice().sort((a, b) => Math.hypot(a.x - seat.x, a.y - seat.y) - Math.hypot(b.x - seat.x, b.y - seat.y))[0];
+  assert.ok(Math.hypot(site.x - seat.x, site.y - seat.y) <= S.ai.reach, 'a site within reach of the seat');
+  const men = Array.from({ length: S.ai.guard + S.ai.spare - 1 }, (_, i) => h.addUnit('footman', team, seat.x + 3 + (i % 4), seat.y + 4 + Math.floor(i / 4)));
+  guardShrines(h, team, hp, seat, S.ai.after - 1); assert.ok(men.every((u) => u.task.type === 'idle'), 'not before SHRINE.ai.after');
+  guardShrines(h, team, hp, seat, S.ai.after); assert.ok(men.every((u) => u.task.type === 'idle'), 'too few to spare');
+  men.push(h.addUnit('footman', team, seat.x + 3, seat.y + 7)); hp.shrineLook = 0;
+  guardShrines(h, team, hp, seat, S.ai.after + 1);
+  const sent = men.filter((u) => u.task.type !== 'idle');
+  assert.equal(sent.length, S.ai.guard); assert.equal(hp.shrineGo[site.id], S.ai.after + 1);
+  // never to a site a house at peace holds
+  const k = new Game({ seed: 5, houses: 3, ai: false, size: 160 }), kp = k.players[team], ks = k.seatOf(team);
+  for (const x of k.shrines) x.holder = x.who = PLAYER, x.prog = 1;
+  const km = Array.from({ length: S.ai.guard + S.ai.spare }, (_, i) => k.addUnit('footman', team, ks.x + 3 + (i % 4), ks.y + 4 + Math.floor(i / 4)));
+  guardShrines(k, team, kp, ks, S.ai.after + 1); assert.ok(km.every((u) => u.task.type === 'idle'), 'at peace with the holder');
+  assert.ok(readFileSync(new URL('../js/render.js', import.meta.url), 'utf8').includes('this.shrine(ctx, e, g'), 'drawn on the field');
+  assert.ok(readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8').includes('Sacred sites'), 'listed on the Council');
 });

@@ -72,6 +72,9 @@ for (const seed of seeds) {
     ];
     for (let i = 0; i < 3; i++) { const it = pick(make)(); it.team = 0; try { g.applyIntent(it); } catch (e) { flag('EXCEPTION in intent ' + it.type + ': ' + e.message, t, e.stack.split('\n').slice(1, 3).join(' | ').trim()); } }
   };
+  // T-184: a patrol whose beat takes about the 10 s between samples was found at the same spot each sample and flagged stuck while it walked:
+  // a unit that turned at a patrol post since the last look is moving, whatever the samples say
+  const legAt = new Map(), legs = () => { for (const u of g.units) if (u.task.patrol) { const i = u.task.patrol.i; if (legAt.has(u.id) && legAt.get(u.id) !== i) track.delete(u.id); legAt.set(u.id, i); } };
   const sample = () => {
     try { const s = JSON.stringify(g.snapshot()); if (s.includes('null') && /NaN|Infinity/.test(s)) flag('snapshot has NaN', t, ''); if (s.length > 3e6) flag('snapshot huge >3MB', t, s.length); } catch (e) { flag('snapshot failed: ' + e.message, t, ''); }
     for (const u of g.units) {
@@ -114,7 +117,7 @@ for (const seed of seeds) {
     for (const b of g.buildings) if (b.kind === 'mine' && b.hp > 0 && b.built >= 1 && !g.minersOf(b) && t > 200 && !g.players[b.team].glut?.[b.ore] && b.nodeIds.some((id) => g.resources[id]?.amount > 0)) flag('mine with no diggers', t, `team ${b.team} ${b.ore}`);
   };
   try {
-    for (; t < minutes * 60 && !g.outcome; t += 0.1) { const w = performance.now(); g.tick(0.1); worst = Math.max(worst, performance.now() - w); if (CHAOS && Math.round(t * 10) % 15 === 0) chaos(); if (Math.round(t * 10) % 100 === 0) sample(); }
+    for (; t < minutes * 60 && !g.outcome; t += 0.1) { const w = performance.now(); g.tick(0.1); worst = Math.max(worst, performance.now() - w); if (CHAOS && Math.round(t * 10) % 15 === 0) chaos(); if (Math.round(t * 10) % 10 === 0) legs(); if (Math.round(t * 10) % 100 === 0) sample(); }
   } catch (e) { err = e; flag('EXCEPTION ' + e.message, t, e.stack.split('\n').slice(0, 3).join(' | ')); }
   say(`\n== seed ${seed}: ${g.outcome ? g.outcome.result + ' (' + g.outcome.reason + ')' : 'no result'} at ${Math.floor(g.time / 60)}:${String(Math.floor(g.time % 60)).padStart(2, '0')}${err ? ' CRASHED' : ''}`);
   say(`  speed: ${(g.time / ((Date.now() - wall0) / 1000)).toFixed(0)}x realtime, slowest tick ${worst.toFixed(1)} ms`);

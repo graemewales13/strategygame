@@ -9,7 +9,7 @@ import {
   INFLUENCE, LOYALTY_RATE, FREE_RATE, TOWN_RANGE, VILLAGE_SIZE, SUBMIT_LOYALTY, SPY_RATE, SPY_CATCH, SPY_INTEL, SPY_WATCH, RETREAT, SPY_COVER, REPAIR, DIFFICULTY, HANDICAP, LEVEL_KEYS, WAR_MIN,
   VILLAGE_KINDS, DEMOLISH, RANKS, RANK_BONUS, XP, KING, TEMPERS, SALLY, STANCES, STANCE, FORMATIONS, FORMATION, DEFEND_R, BUILD_GAP, RELATIONS, DEFAULT_RELATION, RES, MATS, ALL_GOODS, MINE_RATE, MINE_MAX_WORKERS, MINE_JOBS, SMELT, ARMS_STEEL, SCI_SILVER, SCIENCE, WARE_JOY, GOOD_LABEL,
   counterOf, UNIT_CLASS, ARMY_SEEN, NOT_ARMY, MINEABLE, CAMEL_CAP, ROUTE_STOPS, ROUTE, WAREHOUSE_CAP, WAREHOUSE_KEEP, WAREHOUSE_GOODS, MARKET_RADIUS, DISTRICT, LINKS, SHELF_CAP, SHELF_RESERVE, SPY_FEE, PROCESSED,
-  FOUND, COALITION, HOME_POP, INFLUENCE_HOME, DRAFT, SACK, GARRISON, VILLAGE_GARRISON, BUILDERS, DRILL, LEVY, TAVERN_ROSTER, TAVERN_REFRESH, WAYPOINTS, WANDERER_NAMES, TRAITS, ASK_DELAY, NEED, LEARNING, TECH, TECH_KEYS, TUTOR_FOE, MEDICINE, FORGE_RESERVE, GEAR, GEAR_KEYS, REFIT, CRAFT_QUEUE, FARLANDS, FARLAND_CHANCE, PERK, DEEDS, CAPTAIN, packWords, SIEGE, SIEGE_STORE, SITE_FRAGILE, BELL, KEEP_ARROWS, EXPLORE, TRAIN, unitPlural, FEAST, FEED, SIGNAL, WARCRY, routWords, BATTLE, BATTLE_CLASS, AFTERMATH, WAR_BOOK, CEDE, HEIR, HEIR_TRAITS, WORKS, MERC, CAMP, RELIEF } from './config.js';
+  FOUND, COALITION, HOME_POP, INFLUENCE_HOME, DRAFT, SACK, GARRISON, VILLAGE_GARRISON, BUILDERS, DRILL, LEVY, TAVERN_ROSTER, TAVERN_REFRESH, WAYPOINTS, WANDERER_NAMES, TRAITS, ASK_DELAY, NEED, LEARNING, TECH, TECH_KEYS, TUTOR_FOE, MEDICINE, FORGE_RESERVE, GEAR, GEAR_KEYS, REFIT, CRAFT_QUEUE, FARLANDS, FARLAND_CHANCE, PERK, DEEDS, CAPTAIN, packWords, SIEGE, SIEGE_STORE, SITE_FRAGILE, BELL, KEEP_ARROWS, EXPLORE, TRAIN, unitPlural, FEAST, FEED, SIGNAL, WARCRY, routWords, BATTLE, BATTLE_CLASS, AFTERMATH, WAR_BOOK, CEDE, HEIR, HEIR_TRAITS, WORKS, MERC, CAMP, RELIEF, SHRINE } from './config.js';
 import { createMap } from './map.js';
 import { makeUnit, makeBuilding, makeVillage, distTo, dist } from './entities.js';
 import { updateAI, answerFlare } from './ai.js';
@@ -112,6 +112,7 @@ export class Game {
     this.coalitions = []; this.wrongs = {}; this.coalEnd = {}; this.nextCoalition = 0; this._coalT = 0;   // coalition wars and the wrongs they avenge (T66)
     this.camps = []; this.nextCamp = 1;   // field camps in the open (T83): { id, team, x, y, t0, built, emptyT }
     this.cmem = Array.from({ length: n }, () => ({}));   // the foes' siege camps each house has seen before its towns, by camp id, with the men last seen by each (T91; the rivals' answer reads it, T93)
+    this.shrines = []; this._shrT = 0;   // sacred sites (T82): { id, tx, ty, size, x, y, holder, who, prog, contest, t }
     this.walk = new Uint8Array(this.W * this.H);
     this.block = new Uint8Array(this.W * this.H);
 
@@ -138,6 +139,7 @@ export class Game {
     });
     if (this.tutorial) this.tutorFoe();
     this.recomputeWalk();
+    if (!this.tutorial && this.placeShrines(map.starts.slice(0, n))) this.recomputeWalk();   // T82 (none in the tutorial's lessons)
     this.updateVisibility(true);
     this.log(PLAYER, `${this.biomeLabel}. Your home village of thirty folk, three serfs and a starting purse: draft more serfs, raise a mine, a market and a keep, then claim the villages around you.`, 'info');
   }
@@ -193,6 +195,7 @@ export class Game {
     };
     for (const b of this.buildings) if (b.hp > 0) mark(b);
     for (const v of this.villages) mark(v);
+    for (const s of this.shrines || []) mark(s);   // (a sacred site's stone ring stands like a village: T82)
     for (const v of this.villages) for (let y = v.ty; y < v.ty + v.size; y++) for (let x = v.tx; x < v.tx + v.size; x++) {   // a bush or tree inside a village's footprint is part of the village
       const r = x >= 0 && y >= 0 && x < W && y < H ? this.resAt?.[y * W + x] : -1; if (r >= 0 && this.resources[r]) this.resources[r].covered = true;   // (no mine can stand inside a village either)
     }
@@ -1224,6 +1227,80 @@ export class Game {
     this.camps = this.camps.filter((x) => x !== c);
     if (team === PLAYER) this.log(team, `Your men strike camp${back ? `: ${back} timber comes back` : ''}.`, 'info', c);
     return true;
+  }
+  // ---- T82: sacred sites (SHRINE). Placed once from the map alone (no chance drawn, so every stream plays as before): spots on open ground
+  // in the walkable land the homes share, clear of ore, water, fords and villages, far from every home and from each other, best where the two
+  // nearest homes are about as far (between the houses). Returns how many stand.
+  placeShrines(starts) {
+    const { W, H, walk, terrain, resAt } = this, S = SHRINE.size, want = Object.entries(SHRINE.count).find(([w]) => W <= +w)?.[1] ?? 5;
+    if (!starts.length) return 0;
+    const reach = new Uint8Array(W * H), st = [];   // the ground a man can walk to from the first home
+    { const [sx, sy] = starts[0]; let best = -1, bd = 1e9; for (let y = Math.max(0, sy - 8); y < Math.min(H, sy + 12); y++) for (let x = Math.max(0, sx - 8); x < Math.min(W, sx + 12); x++) { const i = y * W + x, d = Math.hypot(x - sx - 1, y - sy - 4); if (walk[i] && d < bd) { bd = d; best = i; } } if (best < 0) return 0; reach[best] = 1; st.push(best); }
+    while (st.length) { const c = st.pop(), cx = c % W, cy = (c / W) | 0; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = cx + dx, ny = cy + dy, j = ny * W + nx; if (nx >= 0 && ny >= 0 && nx < W && ny < H && walk[j] && !reach[j]) { reach[j] = 1; st.push(j); } } }
+    const minStart = W * SHRINE.start, gap = W * SHRINE.gap, cand = [];
+    const edge = Math.max(8, Math.round(W * 0.08));   // (not on the board's rim: a site is for meeting in the middle)
+    for (let ty = edge; ty < H - edge - S; ty += 2) for (let tx = edge; tx < W - edge - S; tx += 2) {
+      let ok = true;
+      for (let y = ty - 1; y <= ty + S && ok; y++) for (let x = tx - 1; x <= tx + S && ok; x++) { const i = y * W + x; if (!reach[i] || terrain[i] === T_FORD || (resAt[i] >= 0 && this.resources[resAt[i]]?.amount > 0)) ok = false; }
+      if (!ok) continue;
+      if (this.villages.some((v) => Math.max(tx - (v.tx + v.size), v.tx - (tx + S), ty - (v.ty + v.size), v.ty - (ty + S)) < SHRINE.vil)) continue;
+      const cx = tx + S / 2, cy = ty + S / 2, ds = starts.map(([sx, sy]) => Math.hypot(sx + 1.5 - cx, sy + 1.5 - cy)).sort((a, b) => a - b);
+      if (ds[0] < minStart) continue;
+      cand.push({ tx, ty, score: Math.min(ds[0], W * 0.4) - 0.6 * ((ds[1] ?? ds[0]) - ds[0]) });
+    }
+    cand.sort((a, b) => b.score - a.score || a.ty - b.ty || a.tx - b.tx);
+    for (const c of cand) {
+      if (this.shrines.length >= want) break;
+      if (this.shrines.some((h) => Math.hypot(h.tx - c.tx, h.ty - c.ty) < gap)) continue;
+      this.shrines.push({ id: this.shrines.length + 1, tx: c.tx, ty: c.ty, size: S, x: c.tx + S / 2, y: c.ty + S / 2, holder: -1, who: -1, prog: 0, contest: false, t: 0 });
+    }
+    return this.shrines.length;
+  }
+  shrineName(s) { return `the ${['Old Stones', 'Hallowed Well', 'Saints\' Cairn', 'Grey Altar', 'Pilgrims\' Cross'][(s.id - 1) % 5]}`; }
+  shrinesOf(team) { return this.shrines.filter((s) => s.holder === team); }
+  // the fighters of each house within reach of a shrine now, by house
+  shrineMen(s) {
+    const by = {};
+    for (const u of this.unitsNear(s.x, s.y, SHRINE.r + 1)) if (u.hp > 0 && !u.inside && u.team >= 0 && this.ranked(u) && Math.hypot(u.x - s.x, u.y - s.y) <= SHRINE.r) by[u.team] = (by[u.team] || 0) + 1;
+    return by;
+  }
+  updateShrines(dt) {
+    if (!this.shrines.length || (this._shrT += dt) < SHRINE.step) return;
+    const step = this._shrT; this._shrT = 0;
+    const rate = step / SHRINE.take, mine = (s) => s.holder === PLAYER || this.wasSeen(PLAYER, s.x, s.y);
+    for (const s of this.shrines) {
+      const by = this.shrineMen(s), teams = Object.keys(by).map(Number);
+      s.contest = teams.length > 1;
+      if (teams.length === 1) {
+        const T = teams[0];
+        if (s.who !== T) {   // another house's mark is worn away first
+          s.prog -= rate;
+          if (s.prog <= 0) {
+            const lost = s.holder;
+            s.prog = 0; s.who = T;
+            if (lost >= 0 && lost !== T) {
+              s.holder = -1; s.t = this.time;
+              if (this.rel[T][lost] !== 'war' && this.opinionShift) this.opinionShift(lost, T, -8, `drove us from ${this.shrineName(s)}`);   // (no war between them: a wrong, remembered)
+              if (lost === PLAYER) this.log(PLAYER, `${this.players[T]?.name || 'A foe'} has driven your men from ${this.shrineName(s)}: it stands free, and they are taking it.`, 'bad', s, { ping: true });
+            }
+          }
+        } else if (s.holder !== T) {
+          s.prog = Math.min(1, s.prog + rate);
+          if (s.prog >= 1) {
+            s.holder = T; s.t = this.time;
+            if (T === PLAYER) this.log(PLAYER, `Your men hold ${this.shrineName(s)}: pilgrims' coin comes in (${Math.round(SHRINE.coin * 60)} a minute) and your villages within ${SHRINE.near} tiles grow loyal.`, 'good', s);
+            else if (mine(s)) this.log(PLAYER, `${this.players[T].name} holds ${this.shrineName(s)}.`, 'info', s);
+          }
+        } else s.prog = Math.min(1, s.prog + rate);
+      } else if (!teams.length && s.who !== s.holder) {   // left half-taken: the holder's mark (or none) slowly returns
+        s.prog = Math.max(0, s.prog - rate / 2);
+        if (s.prog <= 0) { s.who = s.holder; s.prog = s.holder >= 0 ? 1 : 0; }
+      }
+      if (s.holder >= 0 && this.players[s.holder]?.alive) {
+        this.earn(s.holder, 'shrines', SHRINE.coin * step);
+        for (const v of this.villages) if (v.owner === s.holder && Math.hypot(v.x - s.x, v.y - s.y) <= SHRINE.near) v.loyalty = Math.min(100, v.loyalty + SHRINE.loyal * step);
+      }
+    }
   }
   // T91: the nearest building or village of house `of` within r of (x, y) (null: none), what a camp of its foe sits before
   campBefore(of, x, y, r = CAMP.siege) {
@@ -2659,6 +2736,7 @@ export class Game {
         if (Math.max(tx - (v.tx + v.size), v.tx - (tx + s.size), ty - (v.ty + v.size), v.ty - (ty + s.size)) < BUILD_GAP) return { ok: false, reason: 'Too close to a village: leave a gap' };
       }
     }
+    for (const h of this.shrines) if (Math.max(tx - (h.tx + h.size), h.tx - (tx + s.size), ty - (h.ty + h.size), h.ty - (ty + s.size)) < BUILD_GAP + 1) return { ok: false, reason: 'Too close to a sacred site: leave it room' };   // (T82: its stones and pilgrims' ground, mines too)
     if (this.wallsOff(tx, ty, s.size)) return { ok: false, reason: 'Would wall off a pocket of ground' };
     if (s.onDeposit) {
       const nodes = this.depositsUnder(tx, ty, s.size);
@@ -3812,7 +3890,7 @@ export class Game {
     this.updateWanderers(dt);
     this.updateSally(dt);
     this.updateUnits(dt); this.updateGear(dt); this.separate(dt); this.autoCamels(dt);
-    this.updateProjectiles(dt); this.updateBattles(dt); this.updateNeeds(dt); this.updateWorks(dt); this.updateMercs(); this.updateCamps(dt);
+    this.updateProjectiles(dt); this.updateBattles(dt); this.updateNeeds(dt); this.updateWorks(dt); this.updateMercs(); this.updateCamps(dt); this.updateShrines(dt);
     if (this.aiOn) updateAI(this, dt);
     this.cleanup();
     this.checkEnd(dt);
@@ -4822,6 +4900,7 @@ export class Game {
     for (const q of this.players) if (q.team !== team && this.warOf(team, q.team)) this.closeWar(team, q.team, p.lineEndedBy === q.team ? 'ended' : 'fell');   // (T71)
     for (const u of this.units) if (u.team === team) u.hp = 0;
     for (const b of this.buildings) if (b.team === team) b.hp = 0;
+    for (const s of this.shrines) { if (s.holder === team) { s.holder = -1; s.t = this.time; } if (s.who === team) { s.who = s.holder; s.prog = s.holder >= 0 ? 1 : 0; } }   // (T82: a fallen house's shrines stand free)
     this.camps = this.camps.filter((c) => c.team !== team);   // T-178: a fallen house's camps go with it (and every house's word of them, in campWord)
     for (const v of this.villages) if (v.owner === team) { v.owner = -1; this._vOwn = null; v.loyalty = 25; v.lean = -1; this.heardOf(v); }
     this.log(PLAYER, team === PLAYER ? 'Your house has fallen.' : `${p.name} has fallen.`, team === PLAYER ? 'bad' : 'good');
@@ -4862,8 +4941,8 @@ export class Game {
       players: clean(this.players), known: this.known, offers: clean(this.offers), opinion: this.opinion, whyOp: this.whyOp, letters: clean(this.letters), cool: this.cool, nextLetter: this.nextLetter, snub: this.snub, rel: this.rel, relSince: this.relSince,
       alertT: this.alertT, winHold: this.winHold, richHold: this.richHold, named: this.named.map((x) => (x ? [...x] : [])),
       resAmt: this.resources.map((r) => r.amount), resCov: this.resources.filter((r) => r.covered).map((r) => r.id), seen: this.seen.map(rle), vis: this.vis.map(rle), mem: this.mem, vmem: this.vmem, amem: this.amem, battles: this.battles, battleLog: this.battleLog, nextBattle: this.nextBattle, warBook: this.warBook, warsPast: this.warsPast,
-      coalitions: this.coalitions, wrongs: this.wrongs, coalEnd: this.coalEnd, nextCoalition: this.nextCoalition, camps: this.camps, nextCamp: this.nextCamp, cmem: this.cmem,
-      timers: clean({ visT: this.visT, _opT: this._opT, _crewT: this._crewT, _crewV: this._crewV, _refitT: this._refitT, _sallyT: this._sallyT, _inflT: this._inflT, _infl: this._infl, _stance: this._stance || {}, _batT: this._batT, _coalT: this._coalT, _needT: this._needT, _needN: this._needN, _mercSeenT: this._mercSeenT }),   // (the houses' cached readings of each other: a load re-reading them early played on differently, T-055)
+      coalitions: this.coalitions, wrongs: this.wrongs, coalEnd: this.coalEnd, nextCoalition: this.nextCoalition, camps: this.camps, nextCamp: this.nextCamp, cmem: this.cmem, shrines: this.shrines,
+      timers: clean({ _shrT: this._shrT, visT: this.visT, _opT: this._opT, _crewT: this._crewT, _crewV: this._crewV, _refitT: this._refitT, _sallyT: this._sallyT, _inflT: this._inflT, _infl: this._infl, _stance: this._stance || {}, _batT: this._batT, _coalT: this._coalT, _needT: this._needT, _needN: this._needN, _mercSeenT: this._mercSeenT }),   // (the houses' cached readings of each other: a load re-reading them early played on differently, T-055)
     };
   }
   restore(d) {
@@ -4886,6 +4965,7 @@ export class Game {
     const deref = (x) => { if (!x || typeof x !== 'object') return x; if (x.$ref != null && Object.keys(x).length === 1) return this.byId.get(x.$ref) || null; for (const k in x) x[k] = deref(x[k]); return x; };
     for (const e of [...this.units, ...this.buildings, ...this.villages]) for (const k in e) if (k[0] === '_') e[k] = deref(e[k]);
     this.floaters = []; this.fx = []; this.alerts = []; this.events.length = 0;
+    this.shrines = d.shrines || [];   // (an older save: no sacred sites, T82; set before the walk grid, which their stones block)
     this.recomputeWalk();
     if (d.vis && d.timers) { this.vis = d.vis.map(unrle); Object.assign(this, deref(d.timers)); }   // fog and timers exactly as saved
     else { this.visT = 0; this.updateVisibility(true); }

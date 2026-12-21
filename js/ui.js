@@ -14,6 +14,7 @@ import { shortName } from './names.js';
 import { gfx, setQuality } from './gfx.js';
 import {
   COALITION, NEED, SEASON, DOCTRINE, DIFFICULTY, HANDICAP, LEVEL_KEYS, counterWords, CLASS_WORD, ARMY_SEEN, answerTo, TILE, MAP_SIZES, PLAYER, KING, HOUSES, FACTIONS, UNITS, BUILDINGS, BUILD_ORDER_UI, RES, RES_LABEL, NODE_RES, VILLAGE_KINDS, AFTERMATH, WARE_JOY, DEMOLISH, BUILDERS, MIN_HOUSES, MAX_HOUSES, RELATIONS, MATS, MINEABLE, REFIT, SPY_INTEL, CAMEL_CAP, ROUTE_STOPS, ROUTE, WAREHOUSE_CAP, DISTRICT, LINKS, SPY_FEE, TRAIN, STANCES, STANCE, IDLE_ALERT, FORMATIONS, FORMATION, DRAFT, WAGE_FREE, INCOME_SOURCES, TAX, SHELF_CAP, MARKET_RADIUS, ALL_GOODS, GOOD_LABEL, GOOD_COLOR, GOOD_INFO, RES_VALUE, MINE_MAX_WORKERS, MINE_JOBS, RANKS, RANK_BONUS, SCIENCE, ARMS_STEEL, SCI_SILVER, SMELT, GARRISON, DRILL, TRAITS, ABILITIES, LEVY, VILLAGE_GARRISON, POP_HOUSING, SETTLE_FOOD, FARLANDS, DEEDS, CAPTAIN, TEMPERS, TECH, TECH_KEYS, GEAR, GEAR_KEYS, CRAFT_QUEUE, packWords, packOf, SIEGE_STORE, PEACE_COIN, CEDE, WAR_BOOK, BELL, KEEP_ARROWS, unitPlural, plural, FEAST, FEED, WARCRY, routWords, HEIR, WORKS, MERC, WAGE, TAVERN_REFRESH, CAMP } from './config.js';
+import { shrineRows, shrineTip, shrineRule } from './shrines.js';
 import { drawCrest, drawVale } from './render.js';
 import { intel, ranking, DIPLO, pactWhy, allianceNeed, dread, coalitionOf, coalitionAgainst, coalitionWords, coalitionCall, wrongOf } from './diplomacy.js';
 import { groupUnits, groupRow, cleanGroups } from './groups.js';
@@ -257,7 +258,9 @@ export class UI {
     }
     // a deposit names itself under the cursor: stone, iron and coal look alike at play zoom, and a mine raised on the wrong one costs minutes (playtest 2026-10-14)
     { const h = this.drag || e.target !== this.r.canvas ? null : this.r.pick(sx, sy), n = h && h.type === 'node' && MINEABLE.includes(h.o.kind) ? h.o : null, tip = $('tip');
-      if (n) { tip.innerHTML = `<b>${n.kind === 'gold' ? 'Gold' : GOOD_LABEL[n.kind]} deposit</b><br>${Math.round(n.amount)} left · ${n.covered ? 'being mined' : n.kind === 'gold' ? 'serfs can pan it, or raise a Mine on it' : 'raise a Mine on it'}`; tip.classList.remove('hidden'); this.placeTip(e); this.nodeTip = true; }
+      const sh = h && h.type === 'shrine' ? h.o : null;   // a sacred site names itself too (T82)
+      if (sh) { tip.innerHTML = shrineTip(this.game, sh); tip.classList.remove('hidden'); this.placeTip(e); this.nodeTip = true; }
+      else if (n) { tip.innerHTML = `<b>${n.kind === 'gold' ? 'Gold' : GOOD_LABEL[n.kind]} deposit</b><br>${Math.round(n.amount)} left · ${n.covered ? 'being mined' : n.kind === 'gold' ? 'serfs can pan it, or raise a Mine on it' : 'raise a Mine on it'}`; tip.classList.remove('hidden'); this.placeTip(e); this.nodeTip = true; }
       else if (this.nodeTip) { this.nodeTip = false; tip.classList.add('hidden'); } }
     if (this.drag) {
       if (Math.hypot(sx - this.drag.sx, sy - this.drag.sy) > 6) this.dragBox = { x0: Math.min(sx, this.drag.sx), y0: Math.min(sy, this.drag.sy), x1: Math.max(sx, this.drag.sx), y1: Math.max(sy, this.drag.sy) };
@@ -997,6 +1000,8 @@ export class UI {
     html += `<div class="ctitle" data-tip="${encodeURIComponent(`Each battle of yours stays marked on the minimap for ${Math.round(AFTERMATH.mark / 60)} minutes: gold for a good trade of men, red for a costly one, pale for even. The fallen leave broken spears, shields and banners on the field for ${Math.round(AFTERMATH.field / 60)} minutes.`)}">Battles</div><div class="letters battles">${bats.map((r) => `<div class="lrow brow" data-act="bgo" data-x="${r.x}" data-y="${r.y}" title="Show the spot">${esc(battleRow(g, r))}</div>`).join('') || '<div class="hint">No battles yet. Each fight your people are in is told here when it ends.</div>'}</div>`;
     const coals = (g.coalitions || []).filter((c) => c.against === PLAYER || g.known[PLAYER][c.against] || c.members.some((m) => g.known[PLAYER][m]));   // coalition wars under way that you have heard of (T66)
     if (coals.length) html += `<div class="ctitle">Coalitions</div><div class="letters coals">${coals.map((c) => `<div class="lrow ${c.against === PLAYER ? 'declined' : 'note'}">${uiImg('marks', 'coalition', '⚑', 'tico')} ${esc(coalitionWords(g, c))}</div>`).join('')}</div>`;
+    { const sites = shrineRows(g);   // the sacred sites you have found (T82), each a click to its spot
+      if (g.shrines?.length) html += `<div class="ctitle" data-tip="${encodeURIComponent(`<b>Sacred sites</b><br>${shrineRule()}`)}">Sacred sites</div><div class="letters sites">${sites.map((r) => `<div class="lrow ${r.mine ? 'accepted' : 'note'} srow" data-act="bgo" data-x="${r.s.x}" data-y="${r.s.y}" title="Show the site">${esc(`${r.name.replace(/^the /, 'The ')}: ${r.holder}${r.state ? `, ${r.state}` : ''} · ${r.d} tiles from your seat`)}</div>`).join('') || `<div class="hint">${g.shrines.length} sacred sites stand between the houses; none found yet. Scouts find them.</div>`}</div>`; }
     html += `<div class="ctitle">Correspondence</div><div class="letters">${g.letters.filter((l) => l.to === PLAYER || l.from === PLAYER).slice(0, 14).map((l) => this.letterRow(l)).join('') || '<div class="hint">No letters yet. Rival lords write once they have met you.</div>'}</div>`;
     return html;
   }

@@ -4,7 +4,7 @@ import {
   PLAYER, DISTRICT, HOUSES, T_WATER, T_FORD, T_DIRT, UNITS, BUILDINGS, INFLUENCE, STORES, HAUL, T_GRASS, T_DRY, MATS, GOOD_COLOR, GOOD_LABEL, MINE_JOBS, packOf, SIEGE, SIGNAL, WARCRY, AFTERMATH } from './config.js';
 import { TerrainCache, FogLayer } from './terrain.js';
 import { gfx } from './gfx.js';
-import { tinted, ramSprite, camelSprite, oreSprite, mineSprite, paintedMine, IMG, SIMG, VIMG, FUNIT, UIART, ORE_ART, AFTER_ART, armedKey, factionSprite, siegeSprite } from './art.js';
+import { tinted, ramSprite, camelSprite, oreSprite, mineSprite, paintedMine, IMG, SIMG, VIMG, FUNIT, UIART, ORE_ART, AFTER_ART, armedKey, factionSprite, siegeSprite, SHRINE_ART } from './art.js';
 import { battleLitter, battleMarks } from './battle.js';
 import { WOMEN } from './names.js';
 
@@ -141,6 +141,7 @@ export class Renderer {
       items.push({ o: u, k: 3, z: u.x + u.y + 0.2 });
     }
     for (const w of g.wanderers || []) if (isVis(w.x, w.y) && w.x > x0 && w.x < x1 && w.y > y0 && w.y < y1) items.push({ o: w, k: 5, z: w.x + w.y + 0.2 });
+    for (const sh of g.shrines || []) if (isSeen(sh.x, sh.y) && inView(sh)) items.push({ o: sh, k: 8, z: sh.tx + sh.ty + sh.size * 2 - 1 });   // sacred sites (T82)
     for (const f of g.fx || []) if (f.kind === 'ruin' && g.time - f.born < RUIN_LIFE && (isVis(f.x, f.y) || (f.pv && isSeen(f.x, f.y))) && f.x > x0 && f.x < x1 && f.y > y0 && f.y < y1) items.push({ o: f, k: 6, z: f.tx + f.ty + f.size * 2 - 1.5 });
     this.orderAround(items);
     // where each village's name and folk count are printed (T-145): a unit's name label there is left out, so the two never print over each other
@@ -156,6 +157,7 @@ export class Renderer {
       else if (it.k === 5) this.wanderer(ctx, e, t, z);
       else if (it.k === 6) this.ruin(ctx, e, g, z);
       else if (it.k === 7) this.remembered(ctx, e, ui, t, z);
+      else if (it.k === 8) this.shrine(ctx, e, g, isVis(e.x, e.y), t, z);
       else this.prop(ctx, e, z);
     }
     for (const u of g.units) u.hidden = false; // re-set each tick by infiltrators
@@ -439,6 +441,41 @@ export class Renderer {
       }
     }
     ctx.restore();
+  }
+  // a sacred site (T82): the painted shrine (ARTREQUIREMENTS priority 48) once delivered, else a ring of standing stones round an altar drawn
+  // in code; the holder's pennant (who holds a site is word every house hears) and, where your eyes are, the bar of a house taking it
+  shrine(ctx, s, g, live, t, z) {
+    const [sx, sy] = this.toScreen(s.x, s.y), state = live && s.contest ? 'contested' : s.holder >= 0 ? 'held' : 'free', img = SHRINE_ART[state] || SHRINE_ART.free;
+    ctx.save();
+    if (img) { const w = 112 * z, h = (img.height / img.width) * w; ctx.drawImage(img, sx - w / 2, sy + 26 * z - h, w, h); }
+    else {
+      ctx.fillStyle = 'rgba(70,58,40,0.35)'; ctx.beginPath(); ctx.ellipse(sx, sy, 46 * z, 23 * z, 0, 0, 7); ctx.fill();   // ground worn by pilgrims
+      const stone = (a, tall) => { const x = sx + Math.cos(a) * 34 * z, y = sy + Math.sin(a) * 16 * z, w = 5.5 * z, h = tall * z;
+        const body = () => { ctx.beginPath(); ctx.moveTo(x - w, y); ctx.lineTo(x - w * 0.9, y - h + w); ctx.quadraticCurveTo(x - w * 0.6, y - h - w * 0.4, x + w * 0.2, y - h); ctx.quadraticCurveTo(x + w, y - h + w * 0.3, x + w, y - h + w * 1.2); ctx.lineTo(x + w * 0.9, y); ctx.closePath(); };   // (a weathered, rounded top)
+        body(); ctx.fillStyle = '#807c73'; ctx.fill();
+        ctx.save(); body(); ctx.clip(); ctx.fillStyle = '#5a5750'; ctx.fillRect(x + w * 0.25, y - h - w, w, h + w); ctx.fillStyle = 'rgba(255,240,210,0.18)'; ctx.fillRect(x - w, y - h - w, w * 0.5, h + w); ctx.restore();   // (shaded flank, sunlit edge)
+        body(); ctx.strokeStyle = '#2c2a26'; ctx.lineWidth = Math.max(1, z); ctx.stroke();
+        ctx.fillStyle = 'rgba(96,120,70,0.7)'; ctx.fillRect(x - w, y - 3 * z, w * 2, 3 * z); };   // (moss at the foot)
+      const ring = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => (i / 8) * 6.283 + 0.2);
+      for (const a of ring) if (Math.sin(a) < 0) stone(a, 20 + ((a * 7) % 6));   // the stones behind the altar
+      ctx.fillStyle = '#8b867a'; ctx.strokeStyle = '#2c2a26'; ctx.lineWidth = Math.max(1, z);   // the altar: a flat slab on a plinth
+      ctx.fillRect(sx - 12 * z, sy - 8 * z, 24 * z, 8 * z); ctx.strokeRect(sx - 12 * z, sy - 8 * z, 24 * z, 8 * z);
+      ctx.fillStyle = '#a39e90'; ctx.beginPath(); ctx.ellipse(sx, sy - 8 * z, 14 * z, 4 * z, 0, 0, 7); ctx.fill(); ctx.stroke();
+      if (s.holder >= 0) { const a = 0.5 + Math.sin(t * 3 + s.id) * 0.2, gr = ctx.createRadialGradient(sx, sy - 10 * z, 0, sx, sy - 10 * z, 10 * z); gr.addColorStop(0, `rgba(255,214,120,${a})`); gr.addColorStop(1, 'rgba(255,190,80,0)'); ctx.fillStyle = gr; ctx.fillRect(sx - 10 * z, sy - 20 * z, 20 * z, 20 * z); }   // (votive lamps burn for a holder)
+      for (const a of ring) if (Math.sin(a) >= 0) stone(a, 20 + ((a * 7) % 6));   // and those before it
+    }
+    if (s.holder >= 0) {   // the holder's pennant on a pole beside the altar
+      const px = sx + 16 * z, py = sy - 4 * z, col = HOUSES[s.holder]?.primary || '#8a7a5a';
+      ctx.strokeStyle = '#3a2a18'; ctx.lineWidth = Math.max(1, 1.4 * z); ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px, py - 34 * z); ctx.stroke();
+      ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(px, py - 34 * z); ctx.lineTo(px + 14 * z + Math.sin(t * 4 + s.id) * 2 * z, py - 29 * z); ctx.lineTo(px, py - 24 * z); ctx.closePath(); ctx.fill();
+    }
+    if (live && (s.contest || (s.who >= 0 && s.who !== s.holder && s.prog > 0) || (s.holder >= 0 && s.prog < 1))) {   // a house taking it, or two houses holding it in contest
+      const w = 40 * z, y = sy - 46 * z;
+      ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(sx - w / 2 - 1, y - 1, w + 2, 6);
+      ctx.fillStyle = s.contest ? '#d8c060' : HOUSES[s.who]?.primary || '#ccc'; ctx.fillRect(sx - w / 2, y, w * (s.contest ? 1 : s.prog), 4);
+    }
+    ctx.restore();
+    this.hit(s, 'shrine', sx - 40 * z, sy - 40 * z, sx + 40 * z, sy + 18 * z);
   }
   aftermath(ctx, g, x0, y0, x1, y1, isSeen, isVis, z) {
     const list = battleLitter(g, PLAYER); if (!list.length) return;
@@ -1156,6 +1193,13 @@ export class Minimap {
       ctx.fillStyle = HOUSES[c.team].accent; ctx.fill(); ctx.strokeStyle = '#000'; ctx.lineWidth = 1; ctx.stroke();
       const img = UIART.orders?.camp; if (img) ctx.drawImage(img, x - 5, y - 6, 10, 10);   // (the painted Make camp icon over the house-coloured tent, once delivered: priority 45)
       ctx.globalAlpha = 1;
+    }
+    for (const s of g.shrines || []) {   // sacred sites (T82): a small diamond, stone grey when free, the holder's colour when held
+      if (g.fogOn && !seen[Math.floor(s.y) * g.W + Math.floor(s.x)]) continue;
+      const x = s.x * sx, y = s.y * sy;
+      ctx.beginPath(); ctx.moveTo(x, y - 5); ctx.lineTo(x + 5, y); ctx.lineTo(x, y + 5); ctx.lineTo(x - 5, y); ctx.closePath();
+      ctx.fillStyle = s.holder >= 0 ? HOUSES[s.holder].accent : '#b9b4a6'; ctx.fill(); ctx.strokeStyle = '#000'; ctx.lineWidth = 1; ctx.stroke();
+      ctx.fillStyle = '#f4ecd8'; ctx.fillRect(x - 0.5, y - 2.5, 1, 5); ctx.fillRect(x - 2, y - 1, 4, 1);   // (a small cross: a holy place)
     }
     const blink = (g.time * 4) % 1 < 0.5;
     for (const u of g.units) {

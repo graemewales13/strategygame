@@ -498,6 +498,16 @@ export const CAMP = { min: 3, cost: { wood: 40 }, raise: 8, r: 6, heal: 0.5, qui
 // (men within CAMP.r + `by`); otherwise the idle near it shelter in the nearest keep with room (it shoots, T43) and the bell rings for a
 // camp within `bell` tiles of the seat; they come out when no camp too strong to break has been seen in `fresh` s. One sortie a camp each `again` s.
 export const RELIEF = { look: 5, pull: 28, min: 3, odds: 1.3, by: 3, bell: 14, again: 45, fresh: 60, hold: 90, call: 0.8 };   // call (T94): an ally sends its host to a besieged friend's camp only when its seat is within call x board width; fresh: a strong camp unseen this long holds nobody in; hold: the longest a house shelters before one camp
+// T82: sacred sites. A few old shrines stand between the houses (none in the tutorial), placed from the map alone (no chance drawn): count by
+// board (small, standard, huge), a 2x2 stone ring that blocks the ground like a village, `vil` tiles of clear ground from every village and
+// `start` x board width from every home, `gap` x board width apart. Held by presence: fighters of one house alone within `r` tiles turn it
+// in `take` s (a held one is first freed, then taken: twice as long); fighters of two houses there hold it still (contested). The holder draws
+// `coin` a second (income 'shrines') and its villages within `near` tiles gain `loyal` loyalty a second. Never a win (DEMANDS: conquest only).
+// Driving a house at peace from its site costs its goodwill (-8 opinion, 'drove us from ...'); the rivals go only for free sites or a foe's at war.
+// ai: rivals send `guard` idle fighters from `after` s, to the nearest free shrine or one a foe at war holds within `reach` tiles of the seat,
+// once each `again` s, when they keep `spare` idle fighters besides.
+export const SHRINE = { count: { 160: 3, 320: 4, 400: 5 }, size: 2, r: 4, take: 18, coin: 1.2, near: 30, loyal: 0.03, vil: 6, start: 0.14, gap: 0.2, step: 0.5,
+  ai: { after: 180, look: 8, reach: 75, guard: 3, spare: 4, again: 60 } };
 export const SEASON = {
   len: 150, warn: 45, aiStore: 1.2, aiLead: 60,
   field: { r: 18, hurt: 0.004, floor: 0.4 },
@@ -741,4 +751,4 @@ export const WAGE_FREE = 4;            // soldiers kept on the household: no pay
 export const BROKE = { fight: 0.7, desertEvery: 30, grace: 20 };
 export const SELL = { rate: 0.6, glut: 60, decay: 0.6, floor: 0.35 };   // a market buys your stockpile at 60% of worth; each unit sold lowers the price (glut), which recovers
 export const TAX = 0.011;              // coin per second per villager in a village you hold, at full loyalty
-export const INCOME_SOURCES = ['mining', 'panning', 'market', 'tavern', 'temple', 'tax', 'tribute', 'trade', 'sales', 'loot'];
+export const INCOME_SOURCES = ['mining', 'panning', 'market', 'tavern', 'temple', 'tax', 'tribute', 'trade', 'sales', 'loot', 'shrines'];
