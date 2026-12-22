@@ -1344,7 +1344,7 @@ export class Game {
     return Object.entries(this.cmem[team] || {}).filter(([, n]) => (foe == null || n.team === foe) && this.isEnemy(team, n.team)).map(([id, n]) => ({ id: +id, ...n })).sort((a, b) => a.t - b.t);
   }
   updateCamps(dt) {
-    this.campWord();
+    this.campWord(); this.reliefDue();
     if (!this.camps.length) return;
     for (const c of this.camps) {
       let own = 0, foe = false;
@@ -1530,8 +1530,9 @@ export class Game {
     const lord = `${dip.leaderName(this, team)} of ${HOUSES[team].short}`;
     for (const a of to) {
       if (!this.players[a].ai) {
-        const text = `${lord}: "${HOUSES[foe].short} lays siege to ${before}; their camp is too strong for us to break. Come to our relief, friend." The camp is marked on your map.`;
+        const text = `${lord}: "${HOUSES[foe].short} lays siege to ${before}; their camp is too strong for us to break. Come to our relief, friend." The camp is marked on your map; ${Math.round(RELIEF.late / 60)} minutes to send men there, or it will be remembered.`;
         dip.record(this, team, a, 'siege', text, 'note'); this.letters[0].at = { x: f.x, y: f.y };
+        if (n.id != null) (p.relief ||= []).push({ to: a, camp: n.id, x: f.x, y: f.y, t: this.time, before, able: this.militaryOf(a).filter((u) => this.fighter(u)).length >= SIGNAL.min + SIGNAL.keep });   // T95: remembered, and judged in RELIEF.late s
         if (a === PLAYER) { this.log(PLAYER, text, 'warn', f, { ping: true }); this.sfx('horn', x, y); }
         continue;
       }
@@ -1547,6 +1548,31 @@ export class Game {
       } else dip.record(this, a, team, 'flare', j.ok ? `${who} ${ans.why}.` : `${who} cannot break the siege of ${before}: ${j.why}`, 'declined');
     }
     return f.answers.map((a) => ({ team: a.team, ids: a.ids }));
+  }
+
+  // T95: an ally the house called to a siege (callRelief) that had the men to come (SIGNAL.min + SIGNAL.keep fighters when called) and has
+  // none of its fighters within RELIEF.near of the camp RELIEF.late s later, while the camp still stands and the two are still allied, has
+  // left it to the siege: the caller loses RELIEF.left opinion of it ('left us to the siege', shown on the Council) and writes to say so.
+  // One who came is thanked; a camp gone (burnt, struck) or a broken alliance ends the call without a word. Every tick; few calls are open.
+  reliefDue() {
+    for (const p of this.players) {
+      if (!p.relief?.length) continue;
+      p.relief = p.relief.filter((r) => {
+        const c = this.camps.find((x) => x.id === r.camp);
+        if (!p.alive || !c || !this.players[r.to]?.alive || this.rel[p.team][r.to] !== 'alliance') return false;
+        if (this.unitsNear(r.x, r.y, RELIEF.near).some((u) => u.team === r.to && u.hp > 0 && !u.inside && this.fighter(u) && Math.hypot(u.x - r.x, u.y - r.y) <= RELIEF.near)) {
+          this.opinionShift(p.team, r.to, SIGNAL.thanks, 'came to break a siege'); return false;
+        }
+        if (this.time - r.t < RELIEF.late) return true;
+        if (r.able) {
+          this.opinionShift(p.team, r.to, -RELIEF.left, 'left us to the siege');
+          const text = `${dip.leaderName(this, p.team)} of ${HOUSES[p.team].short}: "We called you to break the siege of ${r.before} and you sent no one. It will be remembered."`;
+          dip.record(this, p.team, r.to, 'siege', text, 'note'); this.letters[0].at = { x: r.x, y: r.y };
+          if (r.to === PLAYER) this.log(PLAYER, text, 'warn', r);
+        }
+        return false;
+      });
+    }
   }
 
   // The signals the player sees (drawn on the field and minimap, never read by the rules): his own, and his allies' that called him; each

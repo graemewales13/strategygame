@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { HOUSES, MAP_W, MAP_SIZES } from '../js/config.js';
 import { Game } from '../js/game.js';
-import { makeCamps as aiMakeCamps, reachForWork, breakSiege, guardShrines } from '../js/ai.js';
+import { makeCamps as aiMakeCamps, reachForWork, breakSiege, guardShrines, comeUnbidden } from '../js/ai.js';
 import { shrineRows, shrineWords, shrineTip } from '../js/shrines.js';
 import { treasury, huntGoal, updateAI, findSpot, townBell, patrolBounds, exploreAbroad, holdFeast, feedVillages, answerNeeds, regroup, warCry as aiWarCry, noteFoes, answerMix } from '../js/ai.js';
 import { Renderer } from '../js/render.js';
@@ -3871,6 +3871,75 @@ test('a besieged house calls its allies (T94): a rival shut in by a camp too str
   assert.ok(readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8').includes('l.at ? `<button class="lgo" data-act="bgo"') && readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8').includes('data-act="campcall"'), 'Go there on the letter; T-181 Call allies on the player\'s siege camp row');
 });
 
+test('allies that come unbidden (T95): an AI ally whose own eyes see a foe camp before a friend\'s town sends its spare host unasked, once a camp; an ally called to a siege who could come and did not is remembered; saved', () => {
+  const setup = () => {
+    const g = new Game({ seed: 8, houses: 4, ai: false, size: MAP_SIZES.small });
+    for (const a of [0, 1, 2, 3]) for (const b of [0, 1, 2, 3]) if (a !== b) g.known[a][b] = true;
+    g.setRelation(1, 2, 'alliance'); g.setRelation(1, PLAYER, 'alliance'); g.setRelation(2, PLAYER, 'alliance'); g.setRelation(3, 1, 'war'); g.setRelation(3, 2, 'war'); g.players[3].wood = 300;
+    return g;
+  };
+  const g = setup(), s1 = g.seatOf(1), s2 = g.seatOf(2), p2 = g.players[2];
+  const band = [0, 1, 2, 3, 4, 5].map((i) => g.addUnit('footman', 3, s1.x + 8 + (i % 3) * 0.8, s1.y + 8 + Math.floor(i / 3)));
+  const c = g.makeCamp(3, band); assert.ok(c); c.built = 1;
+  const host = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => g.addUnit('footman', 2, s2.x - 4 + i, s2.y + 5)); g._ug = null;
+  g.updateVisibility(true);
+  assert.equal(g.canSee(2, c.x, c.y), false, 'house 2 has not seen it'); assert.equal(comeUnbidden(g, 2, p2, s2, g.time), null, 'fog-honest: unseen, nobody comes');
+  const eye = g.addUnit('scout', 2, c.x - 3, c.y - 3); g._ug = null; g.updateVisibility(true); assert.ok(g.canSee(2, c.x, c.y));
+  const op = g.opinion[1][2], n0 = g.letters.length;
+  assert.equal(comeUnbidden(g, 2, p2, s2, g.time), null, 'not before its next look');
+  p2.unbidLook = 0; assert.equal(comeUnbidden(g, 2, p2, s2, g.time), c.id, 'it comes');
+  const sent = host.filter((u) => u.task.type === 'amove');
+  assert.ok(sent.length >= SIGNAL.min && sent.every((u) => Math.hypot(u.task.x - c.x, u.task.y - c.y) < SIGNAL.r), 'marches on the camp');
+  assert.ok(host.length - sent.length >= SIGNAL.keep, 'a home guard kept');
+  assert.ok(g.opinion[1][2] > op && g.whyOp['1>2'][0].why === 'came unbidden to break a siege', 'the friend is grateful');
+  const l = g.letters.find((x) => x.kind === 'flare' && x.from === 2 && x.to === 1); assert.ok(l && l.at && /unasked/.test(l.text) && g.letters.length > n0, 'and written to');
+  for (const u of host) { u.task = { type: 'idle' }; u.path = []; }
+  p2.unbidLook = 0; assert.equal(comeUnbidden(g, 2, p2, s2, g.time + 20), null, 'once a camp'); assert.ok(host.every((u) => u.task.type === 'idle'));
+  const r = new Game({ seed: 1, houses: 4, ai: false, size: MAP_SIZES.small }).restore(JSON.parse(JSON.stringify(g.serialize())));
+  assert.ok(r.players[2].unbid[c.id] != null, 'saved');
+  // a siege it was already called to is the call's to answer (T94), not again unasked; one shut in itself does not come
+  const h = setup(), hs1 = h.seatOf(1), hs2 = h.seatOf(2), hp2 = h.players[2];
+  const hb = [0, 1, 2, 3, 4, 5].map((i) => h.addUnit('footman', 3, hs1.x + 8 + (i % 3) * 0.8, hs1.y + 8 + Math.floor(i / 3)));
+  const hc = h.makeCamp(3, hb); hc.built = 1;
+  const hh = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => h.addUnit('footman', 2, hs2.x - 4 + i, hs2.y + 5)); h.addUnit('scout', 2, hc.x - 3, hc.y - 3); h._ug = null; h.updateVisibility(true);
+  h.players[1].siegeCall = { [hc.id]: 0 }; assert.equal(comeUnbidden(h, 2, hp2, hs2, h.time), null, 'already called');
+  h.players[1].siegeCall = {}; hp2.siegeHold = 99; hp2.unbidLook = 0; assert.equal(comeUnbidden(h, 2, hp2, hs2, h.time), null, 'shut in itself');
+  hp2.siegeHold = null; hp2.unbidLook = 0; assert.equal(comeUnbidden(h, 2, hp2, hs2, h.time), hc.id); assert.ok(hh.some((u) => u.task.type === 'amove'));
+  // a camp before the player's own town: the player hears it in the log with the spot
+  const k = setup(), k0 = k.seatOf(PLAYER), ks2 = k.seatOf(2), kp2 = k.players[2]; k.setRelation(3, PLAYER, 'war');
+  const kb = [0, 1, 2, 3, 4, 5].map((i) => k.addUnit('footman', 3, k0.x + 8 + (i % 3) * 0.8, k0.y + 8 + Math.floor(i / 3)));
+  const kc = k.makeCamp(3, kb); kc.built = 1;
+  [0, 1, 2, 3, 4, 5, 6, 7].forEach((i) => k.addUnit('footman', 2, ks2.x - 4 + i, ks2.y + 5)); k.addUnit('scout', 2, kc.x - 3, kc.y - 3); k._ug = null; k.updateVisibility(true);
+  assert.ok(Math.hypot(kc.x - ks2.x, kc.y - ks2.y) <= CONFIG.RELIEF.call * k.W, 'within reach');
+  assert.equal(comeUnbidden(k, 2, kp2, ks2, k.time), kc.id);
+  assert.ok(k.events.some((e) => e.team === PLAYER && e.ping && e.at && /unasked/.test(e.text)), 'the player is told where');
+  // left to the siege: the player called and able, with no man at the camp after RELIEF.late s, is remembered; one who came is thanked
+  const R = CONFIG.RELIEF, m = setup(), ms1 = m.seatOf(1), m0 = m.seatOf(PLAYER);
+  const mb = [0, 1, 2, 3, 4, 5].map((i) => m.addUnit('footman', 3, ms1.x + 8 + (i % 3) * 0.8, ms1.y + 8 + Math.floor(i / 3)));
+  const mc = m.makeCamp(3, mb); mc.built = 1;
+  const mine = [0, 1, 2, 3, 4, 5].map((i) => m.addUnit('footman', PLAYER, m0.x - 3 + i, m0.y + 4)); m._ug = null;
+  m.callRelief(1, { id: mc.id, team: 3, x: mc.x, y: mc.y, before: 'your keep' });
+  assert.equal(m.players[1].relief.length, 1, 'the call is remembered');
+  assert.ok(m.letters.find((x) => x.kind === 'siege' && x.to === PLAYER && /remembered/.test(x.text)), 'the letter names the time to come');
+  const saved = new Game({ seed: 1, houses: 4, ai: false, size: MAP_SIZES.small }).restore(JSON.parse(JSON.stringify(m.serialize())));
+  assert.equal(saved.players[1].relief.length, 1, 'saved');
+  const before = m.opinion[1][PLAYER];
+  m.time += R.late - 1; m.reliefDue(); assert.equal(m.players[1].relief.length, 1, 'still time'); assert.equal(m.opinion[1][PLAYER], before);
+  m.time += 2; m.reliefDue(); assert.equal(m.players[1].relief.length, 0);
+  assert.equal(m.opinion[1][PLAYER], before - R.left, 'left us to the siege'); assert.equal(m.whyOp['1>0'][0].why, 'left us to the siege');
+  assert.ok(m.letters.some((x) => x.kind === 'siege' && x.from === 1 && x.to === PLAYER && /sent no one/.test(x.text)) && m.events.some((e) => e.team === PLAYER && /sent no one/.test(e.text)), 'and says so');
+  // came: thanked, nothing held against him
+  const op2 = m.opinion[1][PLAYER];
+  m.callRelief(1, { id: mc.id, team: 3, x: mc.x, y: mc.y, before: 'your keep' });
+  mine[0].x = mc.x - 4; mine[0].y = mc.y; m._ug = null; m.reliefDue();
+  assert.equal(m.players[1].relief.length, 0); assert.equal(m.opinion[1][PLAYER], op2 + SIGNAL.thanks, 'came to break a siege');
+  // not able (no host to send) or the camp gone: no grudge
+  for (const u of mine) u.hp = 0; m.units = m.units.filter((u) => u.hp > 0); m._ug = null;
+  m.callRelief(1, { id: mc.id, team: 3, x: mc.x, y: mc.y, before: 'your keep' });
+  const op3 = m.opinion[1][PLAYER]; m.time += R.late + 1; m.reliefDue(); assert.equal(m.opinion[1][PLAYER], op3, 'could not come: no grudge');
+  m.players[1].relief = [{ to: PLAYER, camp: 9999, x: 1, y: 1, t: 0, before: 'x', able: true }]; m.reliefDue(); assert.equal(m.players[1].relief.length, 0); assert.equal(m.opinion[1][PLAYER], op3, 'camp gone: no grudge');
+});
+
 test('sacred sites (T82): placed from the map alone between the houses, clear of villages, ore and water; held by presence, contested, freed then taken; coin and loyalty to the holder; saved; a fallen house lets go; rivals send a guard', () => {
   const S = CONFIG.SHRINE;
   for (const [size, houses] of [[160, 3], [320, 6]]) {
@@ -3922,6 +3991,7 @@ test('sacred sites (T82): placed from the map alone between the houses, clear of
   for (let i = 0; i < S.take * 2 + 1; i++) g.updateShrines(0.5);
   assert.equal(s.holder, 1, 'then taken');
   assert.equal(shrineRows(g, PLAYER).length >= 0, true); assert.match(shrineTip(g, s), /Sacred site/);
+  { const r = g.addUnit('recruit', PLAYER, 1, 1); assert.ok(g.ranked(r) && /recruits/.test(shrineTip(g, s)), 'T-185: recruits take a site, and the tooltip says so'); g.units = g.units.filter((u) => u !== r); g._ug = null; }
   // saved and restored, stones and all
   const g2 = new Game({ seed: 5, houses: 3, ai: false, size: 160 }).restore(JSON.parse(JSON.stringify(g.serialize())));
   assert.deepEqual(g2.shrines, g.shrines); assert.equal(g2.walk[s.ty * g.W + s.tx], 0);

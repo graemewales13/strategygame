@@ -2,7 +2,7 @@
 // They start with a home village of thirty folk and three serfs: no keep, no army. They train serfs, gather, build in a fixed order,
 // raise a keep toward the nearest free village, contest villages, send a spy, then eventually go to war.
 
-import { deliberate, DIPLO, stance, pressWar, STANCE, coalitionOf } from './diplomacy.js';
+import { deliberate, DIPLO, stance, pressWar, STANCE, coalitionOf, leaderName, record } from './diplomacy.js';
 import { curveAt, blendPlan, lerp, clamp } from './learn.js';
 import { BUILDINGS, ROUTE, UNITS, NODE_RES, PLAYER, MATS, MINE_MAX_WORKERS, KING, WAGE_FREE, ALL_GOODS, RES_VALUE, CAPTAIN, FOUND, DOCTRINE, HOUSES, GEAR, GEAR_KEYS, GUARD, GARRISON, SPY_COVER, SIEGE, SIEGE_STORE, BELL, PATROL, EXPLORE, FEAST, FEED, NEED, WORKS, SIGNAL, COUNTER, COUNTER_AI, UNIT_CLASS, DEFEND_R, WARCRY, COALITION, HEIR, MERC, CAMP, RELIEF, SHRINE } from './config.js';
 
@@ -297,6 +297,7 @@ function think(game, team, p) {
   hireMercs(game, team, p, t);
   makeCamps(game, team);
   breakSiege(game, team, p, seat, t);
+  comeUnbidden(game, team, p, seat, t);
   guardShrines(game, team, p, seat, t);
   feedVillages(game, team, p, t);
   answerNeeds(game, team, p, t);
@@ -848,6 +849,35 @@ export function makeCamps(game, team) {
     if (band.length < CAMP.ai) continue;
     if (!game.campWhy(team, band)) { game.applyIntent({ team, type: 'camp', ids: band.map((o) => o.id) }); return; }
   }
+}
+
+// T95: allies that come unbidden. Every RELIEF.unbid s a house not shut in by a siege of its own looks at the camps its own eyes see now:
+// one of a house it is at war with, pitched before a building or village of an ally (campBefore), within RELIEF.call x the board of its
+// seat, whose siege it has not been called to (the ally's siegeCall) nor come to before, draws the soldiers it can spare (answerFlare, the
+// signal's rules: a home guard kept, none while its seat is pressed), the camp nearest its seat first, one camp each look. The friend
+// thanks it and is written to (the player also in the log, with the spot). Fog-honest: nothing it cannot see. Returns the camp id or null.
+export function comeUnbidden(game, team, p, seat, t) {
+  if (t < (p.unbidLook || 0)) return null;
+  p.unbidLook = t + RELIEF.unbid;
+  if (p.unbid) for (const id in p.unbid) if (!game.camps.some((c) => c.id === +id)) delete p.unbid[id];
+  if (!seat || p.siegeHold != null) return null;
+  const allies = game.alliesOf(team); if (!allies.length) return null;
+  const d = (c) => Math.hypot(c.x - seat.x, c.y - seat.y);
+  const camps = game.camps.filter((c) => game.rel[team][c.team] === 'war' && p.unbid?.[c.id] == null && d(c) <= RELIEF.call * game.W && game.canSee(team, c.x, c.y)).sort((a, b) => d(a) - d(b) || a.id - b.id);
+  for (const c of camps) {
+    const friend = allies.find((a) => game.campBefore(a, c.x, c.y) && game.players[a].siegeCall?.[c.id] == null);
+    if (friend == null) continue;
+    const ans = answerFlare(game, team, c.x, c.y);
+    (p.unbid ||= {})[c.id] = t;   // (once a camp, sent or not: a house with no one to spare does not keep looking at the same camp)
+    if (!ans.ids.length) return null;
+    const at = game.campBefore(friend, c.x, c.y), before = at.type === 'village' ? at.name : `your ${BUILDINGS[at.kind].label.toLowerCase()}`;
+    game.opinionShift(friend, team, SIGNAL.thanks, 'came unbidden to break a siege');
+    const text = `${leaderName(game, team)} of ${HOUSES[team].short} saw the camp of ${HOUSES[c.team].short} before ${before} and sends ${ans.ids.length} soldier${ans.ids.length === 1 ? '' : 's'} unasked to break it.`;
+    record(game, team, friend, 'flare', text, 'accepted'); game.letters[0].at = { x: c.x, y: c.y };
+    if (friend === PLAYER) game.log(PLAYER, text, 'good', c, { ping: true });
+    return c.id;
+  }
+  return null;
 }
 
 // T93: rivals break a siege, the player's alarm (T91) answered. A house reads the foe camps its own eyes have found before its towns (cmem,

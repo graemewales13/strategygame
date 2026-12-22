@@ -23,5 +23,5 @@ export function shrineTip(g, s, team = PLAYER) {
 }
 // how a site is held and what it gives, in one line (the tooltip and the Council's section title)
 export function shrineRule() {
-  return `Soldiers, scouts or the king of one house alone within ${SHRINE.r} tiles take it in ${SHRINE.take} s (a held one is freed first); two houses there hold it in contest. The holder draws ${Math.round(SHRINE.coin * 60)} coin a minute from pilgrims and its villages within ${SHRINE.near} tiles grow loyal. It wins nothing on its own.`;
+  return `Soldiers, recruits, scouts or the king of one house alone within ${SHRINE.r} tiles take it in ${SHRINE.take} s (a held one is freed first); two houses there hold it in contest. The holder draws ${Math.round(SHRINE.coin * 60)} coin a minute from pilgrims and its villages within ${SHRINE.near} tiles grow loyal. It wins nothing on its own.`;
 }
