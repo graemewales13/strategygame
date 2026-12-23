@@ -851,7 +851,7 @@ export function makeCamps(game, team) {
   }
 }
 
-// T95: allies that come unbidden. Every RELIEF.unbid s a house not shut in by a siege of its own looks at the camps its own eyes see now:
+// T95: allies that come unbidden. Every RELIEF.unbid s a house not shut in by a siege of its own looks at the camps it sees now (its own eyes and, by T98, its allies'):
 // one of a house it is at war with, pitched before a building or village of an ally (campBefore), within RELIEF.call x the board of its
 // seat, whose siege it has not been called to (the ally's siegeCall) nor come to before, draws the soldiers it can spare (answerFlare, the
 // signal's rules: a home guard kept, none while its seat is pressed), the camp nearest its seat first, one camp each look. The friend
@@ -880,7 +880,7 @@ export function comeUnbidden(game, team, p, seat, t) {
   return null;
 }
 
-// T93: rivals break a siege, the player's alarm (T91) answered. A house reads the foe camps its own eyes have found before its towns (cmem,
+// T93: rivals break a siege, the player's alarm (T91) answered. A house reads the foe camps its eyes (and, by T98, its allies' present sight) have found before its towns (cmem,
 // with the men last seen by each: fog-honest) every RELIEF.look s. The camp nearest its towns first: idle fighters within RELIEF.pull of it
 // sortie with attack-move to burn it when they are enough (RELIEF.min; two for a camp last seen empty) and RELIEF.odds times as strong as
 // what was last seen by it, once a camp each RELIEF.again s. Too strong to break: its idle fighters near the camp shelter in the nearest

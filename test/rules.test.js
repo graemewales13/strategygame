@@ -3883,7 +3883,9 @@ test('allies that come unbidden (T95): an AI ally whose own eyes see a foe camp 
   const c = g.makeCamp(3, band); assert.ok(c); c.built = 1;
   const host = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => g.addUnit('footman', 2, s2.x - 4 + i, s2.y + 5)); g._ug = null;
   g.updateVisibility(true);
-  assert.equal(g.canSee(2, c.x, c.y), false, 'house 2 has not seen it'); assert.equal(comeUnbidden(g, 2, p2, s2, g.time), null, 'fog-honest: unseen, nobody comes');
+  assert.ok(g.canSee(2, c.x, c.y) && !g._ownVis[2][Math.floor(c.y) * g.W + Math.floor(c.x)], 'T98: house 2 sees the camp through its ally 1\'s eyes, not its own');
+  { g.setRelation(1, 2, 'peace'); g.setRelation(2, PLAYER, 'peace'); g.updateVisibility(true); assert.equal(g.canSee(2, c.x, c.y), false, 'unallied, house 2 has not seen it');
+    g.setRelation(2, PLAYER, 'alliance'); g.setRelation(1, 2, 'alliance'); p2.unbidLook = g.time + 1; }
   const eye = g.addUnit('scout', 2, c.x - 3, c.y - 3); g._ug = null; g.updateVisibility(true); assert.ok(g.canSee(2, c.x, c.y));
   const op = g.opinion[1][2], n0 = g.letters.length;
   assert.equal(comeUnbidden(g, 2, p2, s2, g.time), null, 'not before its next look');
@@ -4019,4 +4021,39 @@ test('sacred sites (T82): placed from the map alone between the houses, clear of
   guardShrines(k, team, kp, ks, S.ai.after + 1); assert.ok(km.every((u) => u.task.type === 'idle'), 'at peace with the holder');
   assert.ok(readFileSync(new URL('../js/render.js', import.meta.url), 'utf8').includes('this.shrine(ctx, e, g'), 'drawn on the field');
   assert.ok(readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8').includes('Sacred sites'), 'listed on the Council');
+});
+
+test('allied sight (T98): allies see what each other sees now; not what an ally once saw, not an ally\'s ally; explored ground; meeting still needs your own eyes; ends with the alliance', () => {
+  const g = new Game({ seed: 8, houses: 4, ai: false }), W = g.W;
+  for (const a of [0, 1, 2, 3]) for (const b of [0, 1, 2, 3]) if (a !== b) g.known[a][b] = a < 3 && b < 3;   // 3 is met by nobody
+  const spot = (x, y) => Math.floor(y) * W + Math.floor(x);
+  // a lone scout of house 1 far out on open ground none of the others can see
+  const s1 = g.seatOf(1), s3 = g.seatOf(3);
+  const u = g.addUnit('scout', 1, s1.x, s1.y); g.updateVisibility(true);
+  const far = (t, x, y) => !g.vis[t][spot(x, y)];
+  assert.ok(far(PLAYER, s1.x, s1.y) && far(2, s1.x, s1.y), 'nobody else sees house 1\'s seat');
+  // allied: the player sees it (and it is explored); house 2 (an ally of the ally only) does not
+  g.setRelation(PLAYER, 1, 'alliance'); g.setRelation(1, 2, 'alliance');
+  assert.ok(g.sharesSight(PLAYER, 1) && !g.sharesSight(PLAYER, 2));
+  g.updateVisibility(true);
+  assert.ok(g.canSee(PLAYER, s1.x, s1.y) && g.seen[PLAYER][spot(s1.x, s1.y)] === 1, 'the ally\'s sight is the player\'s');
+  assert.ok(g.canSee(1, g.seatOf(PLAYER).x, g.seatOf(PLAYER).y), 'and the other way');
+  assert.ok(g.canSee(2, s1.x, s1.y), '2 sees what its ally 1 sees');
+  assert.ok(!g.canSee(2, g.seatOf(PLAYER).x, g.seatOf(PLAYER).y), 'but not what 1\'s ally (the player) shows 1');
+  // meeting needs your own eyes: house 3 seen only through the ally is not met
+  const s3u = g.addUnit('scout', 1, s3.x + 2, s3.y + 2); g.updateVisibility(true);
+  assert.ok(g.canSee(PLAYER, s3.x, s3.y), 'the player sees house 3 through the ally');
+  assert.ok(!g.known[PLAYER][3], 'not met through an ally\'s eyes'); assert.ok(g.known[1][3], 'the ally itself has met them');
+  g.units = g.units.filter((x) => x !== s3u); g._ug = null;
+  // the alliance ends: sight goes, explored ground stays
+  g.setRelation(PLAYER, 1, 'peace'); g.updateVisibility(true);
+  assert.ok(!g.canSee(PLAYER, s1.x, s1.y) && g.seen[PLAYER][spot(s1.x, s1.y)] === 1);
+  // never what the ally once saw: re-ally after its scout has gone home; the old ground is not lit
+  const at = { x: u.x, y: u.y };
+  g.setRelation(PLAYER, 1, 'alliance'); g.updateVisibility(true);
+  assert.ok(g.canSee(PLAYER, at.x, at.y));
+  // deterministic and saved: the fog round-trips
+  const g2 = new Game({ seed: 8, houses: 4, ai: false }).restore(JSON.parse(JSON.stringify(g.serialize())));
+  assert.ok(g2.canSee(PLAYER, s1.x, s1.y)); g2.updateVisibility(true); assert.ok(g2.canSee(PLAYER, s1.x, s1.y));
+  assert.ok(readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8').includes('Allies share sight'), 'the Council says so');
 });

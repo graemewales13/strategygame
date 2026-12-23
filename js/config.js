@@ -10,6 +10,7 @@ export const MAP_W = ENV_MAP || SAVED_SIZE || 320;
 export const MAP_H = MAP_W;
 export const AREA_MUL = (MAP_W * MAP_H) / (112 * 112);   // the board is this many times the old 112x112 valley (about 8x)
 export const VISION_MUL = Math.sqrt(8);               // sight radii grow by this, so the ground revealed as you travel is 8x larger
+export const ALLIED_SIGHT = true;                     // T98: allies see what each other sees now (each one's own current sight, never what it once saw or what its other allies show it)
 export const PLAYER = 0;
 export const MIN_HOUSES = 3;
 export const MAX_HOUSES = 8;

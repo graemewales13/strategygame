@@ -3,7 +3,7 @@
 // No DOM access in this file, so it runs unchanged under Node for tests.
 
 import {
-  MAP_W, MAP_H, VISION_MUL, PLAYER, MIN_HOUSES, MAX_HOUSES, DEFAULT_HOUSES, HOUSES, setPeoples, seatPeoples, T_DIRT, T_WATER, T_GRASS, T_FORD, T_ROCK, GROUND_COST, FARM_SOIL, POP_FOOD, POP_GROW, POP_HOUSING, SETTLE_FOOD, MILITIA, WANDER, SEASON,
+  MAP_W, MAP_H, VISION_MUL, ALLIED_SIGHT, PLAYER, MIN_HOUSES, MAX_HOUSES, DEFAULT_HOUSES, HOUSES, setPeoples, seatPeoples, T_DIRT, T_WATER, T_GRASS, T_FORD, T_ROCK, GROUND_COST, FARM_SOIL, POP_FOOD, POP_GROW, POP_HOUSING, SETTLE_FOOD, MILITIA, WANDER, SEASON,
   WAGE, WAGE_FREE, BROKE, SELL, TAX, INCOME_SOURCES,
   RES_VALUE, NODE_RES, GATHER_RATE, CARRY_CAP, START_RES, UNITS, BUILDINGS, DROP_OFF, DROP_BONUS, HAUL, STORES, CONSUMERS, GUARD, RULE,
   INFLUENCE, LOYALTY_RATE, FREE_RATE, TOWN_RANGE, VILLAGE_SIZE, SUBMIT_LOYALTY, SPY_RATE, SPY_CATCH, SPY_INTEL, SPY_WATCH, RETREAT, SPY_COVER, REPAIR, DIFFICULTY, HANDICAP, LEVEL_KEYS, WAR_MIN,
@@ -4854,6 +4854,26 @@ export class Game {
     for (let dy = -r; dy <= r; dy++) { const n = r * r - dy * dy; let w = Math.floor(Math.sqrt(n)); while (w * w > n) w--; while ((w + 1) * (w + 1) <= n) w++; s[dy + r] = w; }
     c.set(r, s); return s;
   }
+  // T98 allied sight: every house sees, besides its own, what each ally sees with its own eyes at this pass (current sight only: an ally's memory and
+  // its other allies' sight are not passed on). The ground so shown counts as explored. Returns each house's own sight (kept buffers) for the meeting check.
+  shareSight() {
+    const n = this.houses, own = (this._ownVis ||= []);
+    for (let t = 0; t < n; t++) { if (!own[t] || own[t].length !== this.vis[t].length) own[t] = new Uint8Array(this.vis[t].length); own[t].set(this.vis[t]); }
+    own.length = n;
+    if (!this.fogOn || !ALLIED_SIGHT) return own;
+    const w32 = (a) => (a.length % 4 === 0 && a.byteOffset % 4 === 0 ? new Uint32Array(a.buffer, a.byteOffset, a.length / 4) : null);
+    for (let t = 0; t < n; t++) {
+      if (!this.players[t]?.alive) continue;
+      for (const a of this.alliesOf(t)) {
+        if (a >= n) continue;
+        const src = own[a], vis = this.vis[t], seen = this.seen[t], s4 = w32(src), v4 = w32(vis), e4 = w32(seen);
+        if (s4 && v4 && e4) { for (let i = 0; i < s4.length; i++) { const x = s4[i]; if (x) { v4[i] |= x; e4[i] |= x; } } }
+        else for (let i = 0; i < src.length; i++) if (src[i]) { vis[i] = 1; seen[i] = 1; }
+      }
+    }
+    return own;
+  }
+  sharesSight(a, b) { return ALLIED_SIGHT && a !== b && this.rel[a]?.[b] === 'alliance' && !!this.players[a]?.alive && !!this.players[b]?.alive; }
   updateVisibility(force = false) {
     const { W, H } = this;
     for (let t = 0; t < this.houses; t++) {
@@ -4876,13 +4896,14 @@ export class Game {
       for (const v of this.villages) if (v.owner === t) mark(v.x, v.y, v.home === t ? 13 : 8);
       for (const p of this.players) { const k = p.alive && p.team !== t && !this.seatOf(p.team) ? this.kingOf(p.team) : null; if (k && !k.inside) mark(k.x, k.y, KING.fugitiveSight); }   // a king without a seat is hunted: all can see him
     }
+    const own = this.shareSight();   // T98: each house's own eyes, before its allies' are added (meeting a house still needs your own)
     if (this.fogOn) { this.remember(PLAYER); this.rememberVillages(PLAYER); }
     this.rememberArmies(PLAYER);   // (fog or not: with the fog off every soldier is in sight)   // (only the player's eyes are drawn; the network branch remembers for every seat)
     // meeting: a house is "known" once any of its people or buildings has been in sight (mutual: they have seen you too)
     for (let a = 0; a < this.houses; a++) for (let b = 0; b < this.houses; b++) {
       if (a === b || this.known[a][b]) continue;
       if (!this.fogOn) { this.meet(a, b); continue; }
-      const va = this.vis[a];
+      const va = own[a];
       const hit = this.units.some((u) => u.team === b && u.hp > 0 && va[Math.floor(u.y) * W + Math.floor(u.x)] === 1)
         || this.teamB(b).some((o) => o.team === b && o.hp > 0 && va[Math.floor(o.y) * W + Math.floor(o.x)] === 1);
       if (hit) {
