@@ -1344,7 +1344,7 @@ export class Game {
     return Object.entries(this.cmem[team] || {}).filter(([, n]) => (foe == null || n.team === foe) && this.isEnemy(team, n.team)).map(([id, n]) => ({ id: +id, ...n })).sort((a, b) => a.t - b.t);
   }
   updateCamps(dt) {
-    this.campWord(); this.reliefDue();
+    this.campWord(); this.reliefDue(); this.joinsDue();
     if (!this.camps.length) return;
     for (const c of this.camps) {
       let own = 0, foe = false;
@@ -1486,21 +1486,26 @@ export class Game {
   // Mark a spot for every ally: an AI ally judges it (dip.judge 'flare': at war with the foe there, not too far) and sends the soldiers it
   // can spare (answerFlare in ai.js), or says why not, in a letter; an ally the player commands is told where he is called. The mark and the
   // answering bands are kept on the house (p.flare) for the field and minimap. True when the mark was made, whatever the answers.
-  flare(team, x, y) {
+  flare(team, x, y, host = null) {   // (host: the ids of a rival's own war host marching on the mark, T99: drawn as its band while it marches)
     const why = this.flareWhy(team, x, y);
     if (why) { if (team === PLAYER) this.deny(team, why); return false; }
     const p = this.players[team], to = this.flareTo(team), me = team === PLAYER, coal = this.ledCoalition(team);
     // a coalition member who is no ally looks first for the coalition's foe at the mark (T70)
     const want = (a) => (coal && coal.members.includes(a) && this.rel[team][a] !== 'alliance' ? coal.against : -1);
     p.flareT = this.time; p.flares = (p.flares || 0) + 1;
-    const f = p.flare = { x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100, t: this.time, to, answers: [] };
+    const f = p.flare = { x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100, t: this.time, to, answers: [], ...(host?.length ? { host: host.slice() } : {}) };
     if (me) this.sfx('horn', x, y);
     for (const a of to) {
       const who = `${dip.leaderName(this, a)} of ${HOUSES[a].short}`;
       if (!this.players[a].ai) {   // the player is called by an ally (a rival house's war host marching)
-        const foe = this.flareFoe(team, x, y, [team, a], a, want(a));
-        const text = `${dip.leaderName(this, team)} of ${HOUSES[team].short} calls you to the mark on your map${foe >= 0 ? ` against ${HOUSES[foe].short}` : ''}.`;
-        dip.record(this, team, a, 'flare', text, 'note'); if (a === PLAYER) this.log(PLAYER, text, 'info');
+        const foe = this.flareFoe(team, x, y, [team, a], a, want(a)), both = foe >= 0 && this.rel[a][foe] === 'war';
+        // T99: a war host marching on a foe of you both says where, with the spot and a ping, and a fighter of yours there in time is thanked (joinsDue)
+        const text = both
+          ? `${dip.leaderName(this, team)} of ${HOUSES[team].short}: "My host marches on ${HOUSES[foe].short}. Join us at the mark on your map." Men of yours there within ${Math.round(SIGNAL.march / 60)} minutes will be thanked.`
+          : `${dip.leaderName(this, team)} of ${HOUSES[team].short} calls you to the mark on your map${foe >= 0 ? ` against ${HOUSES[foe].short}` : ''}.`;
+        dip.record(this, team, a, 'flare', text, 'note'); this.letters[0].at = { x: f.x, y: f.y };
+        if (both) p.joins = [...(p.joins || []).filter((r) => r.to !== a), { to: a, foe, x: f.x, y: f.y, t: this.time }];
+        if (a === PLAYER) this.log(PLAYER, text, 'info', f, both ? { ping: true } : null);
         continue;
       }
       const foe = this.flareFoe(team, x, y, [team, a], a, want(a)), j = dip.judge(this, 'flare', team, a, { foe, x, y });
@@ -1575,6 +1580,23 @@ export class Game {
     }
   }
 
+  // T99: an ally whose war host called a house it commands (the player) to its attack (flare, p.joins) thanks it, SIGNAL.thanks opinion
+  // 'joined our attack', once, when a fighter of that house stands within SIGNAL.r of the mark (in the open) within SIGNAL.march s while
+  // both are still at war with the foe there and still bound to each other. Not coming costs nothing: an attack is not a siege (T95).
+  joinsDue() {
+    for (const p of this.players) {
+      if (!p.joins?.length) continue;
+      p.joins = p.joins.filter((r) => {
+        const q = this.players[r.to];
+        if (!p.alive || !q?.alive || this.time - r.t > SIGNAL.march || !this.flareTo(p.team).includes(r.to) || this.rel[p.team][r.foe] !== 'war' || this.rel[r.to][r.foe] !== 'war') return false;
+        if (!this.unitsNear(r.x, r.y, SIGNAL.r).some((u) => u.team === r.to && u.hp > 0 && !u.inside && this.fighter(u) && Math.hypot(u.x - r.x, u.y - r.y) <= SIGNAL.r)) return true;
+        this.opinionShift(p.team, r.to, SIGNAL.thanks, 'joined our attack');
+        if (r.to === PLAYER) this.log(PLAYER, `${dip.leaderName(this, p.team)} of ${HOUSES[p.team].short} thanks you for joining the attack on ${HOUSES[r.foe].short}.`, 'good', r);
+        return false;
+      });
+    }
+  }
+
   // The signals the player sees (drawn on the field and minimap, never read by the rules): his own, and his allies' that called him; each
   // { team, x, y, age, bands: [{ team, x, y }] }, a band being the middle of an answering ally's soldiers still marching to the mark.
   shownFlares(viewer = PLAYER) {
@@ -1584,7 +1606,7 @@ export class Game {
       if (p.team !== viewer && !(f.to || []).includes(viewer)) continue;
       const age = this.time - f.t; if (age < 0 || age > Math.max(SIGNAL.show, SIGNAL.march)) continue;
       const bands = [];
-      for (const a of f.answers || []) {
+      for (const a of [...(f.answers || []), ...(f.host?.length ? [{ team: p.team, ids: f.host }] : [])]) {   // (the caller's own host too, T99)
         const us = a.ids.map((id) => this.byId.get(id)).filter((u) => u && u.hp > 0 && u.team === a.team && !u.inside && u.task.type === 'amove' && Math.hypot(u.task.x - f.x, u.task.y - f.y) < SIGNAL.r);
         if (us.length) bands.push({ team: a.team, n: us.length, x: us.reduce((s, u) => s + u.x, 0) / us.length, y: us.reduce((s, u) => s + u.y, 0) / us.length });
       }

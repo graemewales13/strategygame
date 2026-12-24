@@ -2638,7 +2638,7 @@ test('T70: a coalition leader\'s signal is answered by its members on the coalit
   r.coalitions.push(rc); for (const m of [1, PLAYER, 2]) r.setRelation(m, D, 'war');
   const s2 = r.seatOf(2); for (let i = 0; i < 9; i++) r.addUnit('footman', 2, s2.x + (i % 3) * 1.2, s2.y + 5 + Math.floor(i / 3) * 1.2);
   assert.equal(r.flare(1, r.seatOf(D).x, r.seatOf(D).y), true);
-  assert.ok(r.letters.some((l) => l.to === PLAYER && /calls you to the mark/.test(l.text)), 'the player member is called');
+  assert.ok(r.letters.some((l) => l.to === PLAYER && /calls you to the mark|Join us at the mark/.test(l.text)), 'the player member is called (T99: a foe of both, so a call to join the attack)');
   assert.equal(r.players[1].flare.answers.length, 1); assert.equal(r.players[1].flare.answers[0].team, 2);
   // the rival AI signals with flareTo, so a coalition with no allies still hears it
   assert.ok(readFileSync(new URL('../js/ai.js', import.meta.url), 'utf8').includes('game.flareTo(team).length) game.flare('));
@@ -3940,6 +3940,41 @@ test('allies that come unbidden (T95): an AI ally whose own eyes see a foe camp 
   m.callRelief(1, { id: mc.id, team: 3, x: mc.x, y: mc.y, before: 'your keep' });
   const op3 = m.opinion[1][PLAYER]; m.time += R.late + 1; m.reliefDue(); assert.equal(m.opinion[1][PLAYER], op3, 'could not come: no grudge');
   m.players[1].relief = [{ to: PLAYER, camp: 9999, x: 1, y: 1, t: 0, before: 'x', able: true }]; m.reliefDue(); assert.equal(m.players[1].relief.length, 0); assert.equal(m.opinion[1][PLAYER], op3, 'camp gone: no grudge');
+});
+
+test('allies call you to their attacks (T99): an AI ally whose war host marches on a foe of you both says where, with the spot and a ping; the mark stays while its host marches; a fighter of yours there in time is thanked once; saved', () => {
+  const setup = () => {
+    const g = new Game({ seed: 8, houses: 3, ai: false }); g.known[1][PLAYER] = g.known[PLAYER][1] = 1; g.known[1][2] = g.known[2][1] = 1;
+    g.setRelation(1, PLAYER, 'alliance'); g.setRelation(1, 2, 'war'); g.setRelation(PLAYER, 2, 'war'); g.fogOn = false; return g;
+  };
+  const g = setup(), s2 = g.seatOf(2), s1 = g.seatOf(1), m0 = g.seatOf(PLAYER);
+  const host = [0, 1, 2, 3, 4, 5, 6].map((i) => g.addUnit('footman', 1, s1.x - 3 + i, s1.y + 5)); g._ug = null;
+  for (const u of host) u.task = { type: 'amove', x: s2.x, y: s2.y };
+  assert.equal(g.flare(1, s2.x, s2.y, host.map((u) => u.id)), true);
+  const l = g.letters[0]; assert.equal(l.to, PLAYER); assert.match(l.text, /marches on/); assert.ok(l.at, 'a Go there on the letter');
+  const ev = g.events.find((e) => e.team === PLAYER && /Join us/.test(e.text)); assert.ok(ev && ev.ping && ev.at, 'a log line with the spot, pinged');
+  assert.equal(g.players[1].joins.length, 1, 'the call is remembered');
+  // the mark is drawn past SIGNAL.show while the caller's own host marches on it
+  g.time += SIGNAL.show + 1; const sf = g.shownFlares(PLAYER).find((f) => f.team === 1);
+  assert.ok(sf && sf.bands.some((b) => b.team === 1 && b.n === host.length), 'the host is drawn as the call\'s band');
+  // saved
+  const r = new Game({ seed: 8, houses: 3, ai: false }).restore(JSON.parse(JSON.stringify(g.serialize())));
+  assert.deepEqual(r.players[1].joins, g.players[1].joins); assert.deepEqual(r.players[1].flare.host, host.map((u) => u.id));
+  // not there yet: nothing; a fighter at the mark: thanked once
+  const mine = [0, 1, 2].map((i) => g.addUnit('footman', PLAYER, m0.x + i, m0.y + 4)); g._ug = null;
+  const op = g.opinion[1][PLAYER]; g.joinsDue(); assert.equal(g.opinion[1][PLAYER], op); assert.equal(g.players[1].joins.length, 1);
+  mine[0].x = s2.x + 4; mine[0].y = s2.y + 4; g._ug = null; g.joinsDue();
+  assert.equal(g.opinion[1][PLAYER], op + SIGNAL.thanks); assert.equal(g.whyOp['1>0'][0].why, 'joined our attack');
+  assert.ok(g.events.some((e) => e.team === PLAYER && e.kind === 'good' && /thanks you for joining/.test(e.text)));
+  assert.equal(g.players[1].joins.length, 0); g.joinsDue(); assert.equal(g.opinion[1][PLAYER], op + SIGNAL.thanks, 'once');
+  // too late, or peace with the foe: no thanks and no grudge
+  const h = setup(), h2 = h.seatOf(2); h.flare(1, h2.x, h2.y);
+  h.time += SIGNAL.march + 1; h.addUnit('footman', PLAYER, h2.x + 4, h2.y + 4); h._ug = null; const hop = h.opinion[1][PLAYER];
+  h.joinsDue(); assert.equal(h.players[1].joins.length, 0); assert.equal(h.opinion[1][PLAYER], hop, 'too late');
+  const k = setup(), k2 = k.seatOf(2); k.flare(1, k2.x, k2.y); k.setRelation(PLAYER, 2, 'peace'); k.joinsDue(); assert.equal(k.players[1].joins.length, 0, 'at peace with the foe');
+  // the player not at war with the foe there: the old note, no call to answer
+  const n = setup(); n.setRelation(PLAYER, 2, 'peace'); const n2 = n.seatOf(2); n.flare(1, n2.x, n2.y);
+  assert.match(n.letters[0].text, /calls you to the mark/); assert.ok(!n.players[1].joins?.length);
 });
 
 test('sacred sites (T82): placed from the map alone between the houses, clear of villages, ore and water; held by presence, contested, freed then taken; coin and loyalty to the holder; saved; a fallen house lets go; rivals send a guard', () => {
