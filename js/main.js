@@ -9,9 +9,11 @@ import { Recorder } from './recorder.js';
 import { learnPlaybook } from './learn.js';
 import { initTrainPanel } from './trainui.js';
 import { TUTORIAL } from './tutorial.js';
+import { loadSetup, applySetup } from './setup.js';
 
 const cfg = { houses: MAX_HOUSES, fog: true, diff: 'mid', people: 'random', levels: [], handicap: 'fair' };   // (levels, handicap: per-seat tiers and the player's handicap, T60)   // (every people at the table by default; the menu offers 3 to 8. The engine and tests keep DEFAULT_HOUSES)
 try { const p = localStorage.getItem('auld.people'); if (p) cfg.people = p; } catch {}
+try { applySetup(cfg, loadSetup(localStorage)); } catch {}   // T74: the last Skirmish setup (houses, difficulty, tiers, handicap, fog); the URL below still wins
 const params = new URLSearchParams(location.search);
 if (params.get('houses')) cfg.houses = Math.max(MIN_HOUSES, Math.min(MAX_HOUSES, +params.get('houses')));
 if (PEOPLE_KEYS.includes(params.get('people'))) cfg.people = params.get('people');

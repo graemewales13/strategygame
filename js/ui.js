@@ -20,6 +20,7 @@ import { intel, ranking, DIPLO, pactWhy, allianceNeed, dread, coalitionOf, coali
 import { groupUnits, groupRow, cleanGroups } from './groups.js';
 import { productionRows, idleProduction, researchRow } from './production.js';
 import { labour, idleSerfs, idleChime, stores, noteStock, netRates, coinBySource, JOBS, JOB_LABEL } from './economy.js';
+import { saveSetup, clearSetup, SETUP_DEFAULTS } from './setup.js';
 import { KEY_ACTIONS, loadKeys, saveKeys, rebind, actionOf, keyName, normKey, defaultKeys, GRID_KEYS, gridLabel, gridSlotOf, assignGrid, loadGrid, saveGrid, fillKeys } from './keys.js';
 
 const $ = (id) => document.getElementById(id);
@@ -1873,7 +1874,7 @@ export class UI {
     const refreshSeg = () => seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', +b.dataset.n === cfg.houses));
     seg.addEventListener('click', (e) => {
       const b = e.target.closest('button'); if (!b) return;
-      cfg.houses = +b.dataset.n; refreshSeg();
+      cfg.houses = +b.dataset.n; refreshSeg(); this.keepSetup();
       if (!this.started) this.onReroll?.({ seed: this.game.seed, houses: cfg.houses }); // pre-match: preview updates at once
       else this.toast(`${cfg.houses} houses from the next New Valley.`, 'info');
       this.refreshMenu();
@@ -1882,7 +1883,7 @@ export class UI {
     const refreshDiff = () => dseg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.d === cfg.diff));
     dseg.addEventListener('click', (e) => {
       const b = e.target.closest('button'); if (!b) return;
-      cfg.diff = b.dataset.d; refreshDiff();
+      cfg.diff = b.dataset.d; refreshDiff(); this.keepSetup();
       if (!this.started) this.onReroll?.({ seed: this.game.seed, houses: cfg.houses }); else this.toast(`${b.textContent} from the next New Valley.`, 'info');
     });
     refreshDiff();
@@ -1970,7 +1971,16 @@ export class UI {
     $('mNew').onclick = () => this.newValley();
     $('mMap').onclick = () => { this.closeMenu(true); this.toggleCampaign(); };
     $('mQuit').onclick = () => { $('quit').classList.remove('hidden'); };
-    $('mFog').onchange = (e) => { cfg.fog = e.target.checked; this.game.setFog(cfg.fog); this.mini.t = 0; };
+    $('mFog').onchange = (e) => { cfg.fog = e.target.checked; this.game.setFog(cfg.fog); this.mini.t = 0; this.keepSetup(); };
+    // T74: Reset setup puts houses, difficulty, every tier, the handicap, the fog and your people back to the defaults and forgets them
+    if ($('mReset')) $('mReset').onclick = () => {
+      Object.assign(cfg, { ...SETUP_DEFAULTS, levels: [], people: 'random' }); clearSetup(this.setupStore());
+      refreshSeg(); refreshDiff(); refreshPeople();
+      this.game.setFog(cfg.fog); this.mini.t = 0;   // the fog box acts at once, as its own click does
+      if (!this.started) { this.onReroll?.({ seed: this.game.seed, houses: cfg.houses }); this.toast('Setup back to the defaults: 8 houses, Mid, every rival at the match level, a fair start, fog on, a random people.', 'info'); }
+      else this.toast('Setup back to the defaults from the next New Valley.', 'info');
+      this.refreshMenu();
+    };
     $('mSeedGo').onclick = () => { const v = parseInt($('mSeed').value, 10); if (v > 0) { this.onReroll?.({ seed: v, houses: cfg.houses }); this.started = false; this.refreshMenu(); } };
     $('crests').addEventListener('click', (e) => { const b = e.target.closest('button.lvlb'); if (b) this.cycleSeatLevel(+b.dataset.seat); });
     refreshSeg();
@@ -2002,10 +2012,14 @@ export class UI {
     const cfg = this.cfg;
     if (i === PLAYER) { const ks = Object.keys(HANDICAP); cfg.handicap = ks[(ks.indexOf(cfg.handicap) + 1) % ks.length] || 'fair'; }
     else { const ks = [null, ...LEVEL_KEYS]; cfg.levels = cfg.levels || []; cfg.levels[i] = ks[(ks.indexOf(cfg.levels[i] ?? null) + 1) % ks.length]; }
+    this.keepSetup();
     if (!this.started) this.onReroll?.({ seed: this.game.seed, houses: cfg.houses });
     else this.toast(`${i === PLAYER ? 'Your handicap' : HOUSES[i].name + "'s level"} applies from the next New Valley.`, 'info');
     this.refreshMenu();
   }
+  // T74: the Skirmish setup is kept in the browser after every change (js/setup.js); a refusal is said once a session, never thrown
+  setupStore() { try { return globalThis.localStorage || null; } catch { return null; } }
+  keepSetup() { if (!saveSetup(this.setupStore(), this.cfg) && !this.setupWarned) { this.setupWarned = true; this.toast('Could not remember the setup in this browser; it lasts until you close the tab.', 'warn'); } }
   openMenu() { this.menuOpen = true; this.setPaused(false); this.refreshMenu(); this.showMain(); $('campaign').classList.add('hidden'); this.campaignOpen = false; }
   // ------------------------------------------------------------ guided objectives
   renderObjectives() {

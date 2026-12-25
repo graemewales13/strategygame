@@ -24,6 +24,7 @@ import { groupUnits, groupRow, cleanGroups } from '../js/groups.js';
 import { seasonText } from '../js/seasons.js';
 import { openLetter, letterKind } from '../js/letters.js';
 import * as SAVE from '../js/save.js';
+import { SETUP_KEY, SETUP_DEFAULTS, cleanSetup, loadSetup, saveSetup, clearSetup, applySetup } from '../js/setup.js';
 import { noteMsg, msgRows, msgSpot, unreadMsgs, msgClock, MSG_KEEP, MSG_FILTERS } from '../js/msglog.js';
 import { productionRows, idleProduction, researchRow, IDLE_KINDS } from '../js/production.js';
 import { labour, idleSerfs, idleChime, stores, noteStock, netRates, coinBySource, jobOf, JOBS } from '../js/economy.js';
@@ -4091,4 +4092,37 @@ test('allied sight (T98): allies see what each other sees now; not what an ally 
   const g2 = new Game({ seed: 8, houses: 4, ai: false }).restore(JSON.parse(JSON.stringify(g.serialize())));
   assert.ok(g2.canSee(PLAYER, s1.x, s1.y)); g2.updateVisibility(true); assert.ok(g2.canSee(PLAYER, s1.x, s1.y));
   assert.ok(readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8').includes('Allies share sight'), 'the Council says so');
+});
+
+test('skirmish setup (T74): houses, difficulty, tiers, handicap and fog are kept in the browser, cleaned on load, and Reset forgets them', () => {
+  const mem = new Map(), store = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v), removeItem: (k) => mem.delete(k) };
+  assert.equal(loadSetup(store), null, 'nothing kept yet: the menu keeps its defaults');
+  const cfg = { houses: 5, diff: 'hard', levels: [null, 'hard', undefined, 'easy'], handicap: 'lean', fog: false, people: 'romans' };
+  assert.ok(saveSetup(store, cfg));
+  const kept = JSON.parse(mem.get(SETUP_KEY));
+  assert.ok(!('people' in kept), 'your people keeps its own older key');
+  const back = loadSetup(store);
+  assert.deepEqual(back, { houses: 5, diff: 'hard', levels: [null, 'hard', null, 'easy'], handicap: 'lean', fog: false });
+  const menu = applySetup({ houses: 8, diff: 'mid', levels: [], handicap: 'fair', fog: true, people: 'random' }, back);
+  assert.equal(menu.houses, 5); assert.equal(menu.levels[1], 'hard'); assert.equal(menu.people, 'random', 'apply leaves the people alone');
+  menu.levels[1] = 'mid'; assert.equal(back.levels[1], 'hard', 'levels are copied, not shared');
+  // rubbish in the store gives the defaults field by field, never a throw
+  mem.set(SETUP_KEY, '{"houses":42,"diff":"insane","levels":["hard","x","mid"],"handicap":"toString","fog":"yes"}');
+  assert.deepEqual(loadSetup(store), { houses: SETUP_DEFAULTS.houses, diff: 'mid', levels: [null, null, 'mid'], handicap: 'fair', fog: true }, 'seat 0 is the player: never a tier');
+  mem.set(SETUP_KEY, 'not json'); assert.equal(loadSetup(store), null);
+  assert.deepEqual(cleanSetup(null), { ...SETUP_DEFAULTS, levels: [] });
+  // a blocked or refusing store: false, never thrown
+  const refuse = { getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('full'); }, removeItem: () => { throw new Error('blocked'); } };
+  assert.equal(loadSetup(refuse), null); assert.equal(saveSetup(refuse, cfg), false); assert.equal(saveSetup(null, cfg), false); assert.equal(clearSetup(refuse), false);
+  // Reset forgets the setup and the people
+  saveSetup(store, cfg); mem.set('auld.people', 'romans');
+  assert.ok(clearSetup(store)); assert.equal(mem.has(SETUP_KEY), false); assert.equal(mem.has('auld.people'), false);
+  // a kept setup deals the same match as one set by hand
+  const a = new Game({ seed: 5, houses: 5, diff: 'hard', levels: back.levels, handicap: 'lean', ai: false });
+  assert.equal(a.players[1].level, 'hard'); assert.equal(a.players[3].level, 'easy');
+  // the menu wires it: boot reads it, every change keeps it, and a Reset setup button exists
+  const ui = readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8'), main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8'), html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.ok(main.includes('applySetup(cfg, loadSetup('), 'boot restores the setup');
+  assert.ok((ui.match(/this\.keepSetup\(\)/g) || []).length >= 4, 'houses, difficulty, tiers/handicap and fog changes are kept');
+  assert.ok(html.includes('id="mReset"'), 'a Reset setup button');
 });

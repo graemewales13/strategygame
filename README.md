@@ -187,6 +187,7 @@ js/
   keys.js         the key map: every command's key, rebinding, grid keys
   net.js          intent/snapshot seam: LocalHost now, SocketClient stub for later
   save.js         save slots in the browser, saves to and from a file
+  setup.js        the Skirmish setup kept in the browser: houses, difficulty, each rival's tier, the handicap and the fog, cleaned on load (T74)
   render.js       isometric (2:1) canvas drawing only; reads state, never changes it
   terrain.js      painted terrain chunks (soft river banks, trails, fords) and the smoothed fog layer, drawn isometrically
   gfx.js          graphics quality (Low, Medium, High)
@@ -311,7 +312,7 @@ After the earliest time a house goes to war only when its reading of a neighbour
 | Byzantines | theme | academy, market and towers first; a balanced army heavy in horse; three spies; slow to war |
 | Persians | satrapy | stables, market and temple first; horse and bow; two spies |
 
-Set it in the Skirmish panel or with `?diff=easy|mid|hard`. **Per house** (T60): under each rival's crest in Skirmish setup a button cycles that house's own tier (Match, Easy, Mid, Hard), so you can face one strong and one weak rival; the Council card names the tier each house plays at. Under your own crest the **handicap** cycles Fair (the tier's purse), Rich start (twice the stores, every coin x1.15) and Lean start (60% of the stores, every coin x0.85). Both are saved with the match; the tutorial ignores them. `tools/play.js [min] [seeds] [houses] [style] [tier]` (styles econ, trader, conquer, rush, turtle; `QUIET=1` for one line per run) is how the tiers were compared.
+Set it in the Skirmish panel or with `?diff=easy|mid|hard`. **Per house** (T60): under each rival's crest in Skirmish setup a button cycles that house's own tier (Match, Easy, Mid, Hard), so you can face one strong and one weak rival; the Council card names the tier each house plays at. Under your own crest the **handicap** cycles Fair (the tier's purse), Rich start (twice the stores, every coin x1.15) and Lean start (60% of the stores, every coin x0.85). Both are saved with the match; the tutorial ignores them. **The setup is remembered** (T74): houses, difficulty, each rival's tier, your handicap, the fog and your people are kept in this browser and come back the next time the page opens (a `?houses=`, `?diff=` or `?people=` in the address still wins for that visit); **Reset setup** under Board size puts them back to the defaults (the board size stays). `tools/play.js [min] [seeds] [houses] [style] [tier]` (styles econ, trader, conquer, rush, turtle; `QUIET=1` for one line per run) is how the tiers were compared.
 
 
 ## Features added on grok
