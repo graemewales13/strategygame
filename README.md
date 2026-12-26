@@ -316,6 +316,7 @@ Set it in the Skirmish panel or with `?diff=easy|mid|hard`. **Per house** (T60):
 
 
 ## Features added on grok
+- **Rematch** (T101): the end card offers *Rematch* beside *New Valley*: the very valley just ended, dealt again from the match itself (the same seed, board size, houses, peoples, difficulty, each rival's tier, your handicap and the fog), even if the Skirmish setup was changed since or the match was loaded from a save; a tutorial's rematch is the tutorial. After *Keep looking*, or in a match in progress (it asks first), Skirmish > **Restart this valley** does the same.
 - **Save / load**: the game autosaves every 90 seconds of play. Menu > **All saves** holds five named slots and the autosave (each shows the house, people, minute and when), with *Save here*, *Load* and *Delete*, and **Save to file** / **Load from file** for a `.json` copy that survives cleared site data (a save of another version, or a damaged file, is refused with the reason and the match in progress goes on). F5 / F9 and the save bar's buttons use the slot you last saved to or loaded from. Slots stay in this browser; if the browser's storage is full, a save says so and hands you the file instead. A loaded match plays on exactly as it would have without the save: the simulation draws all its chance from the match seed (the groundwork for replays, daily challenges and multiplayer).
 - **Sound**: effects and music with volume and mute in Options (button in the top bar).
 - **Objectives**: an eleven-step guide in the top left; hide it in Options.

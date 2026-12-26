@@ -57,6 +57,17 @@ ui.onTutorial = () => {   // T04: a fixed small match on Easy; the lessons are n
   ui.firstFocus = false;
   centerOnHall();
 };
+ui.onRematch = () => {   // T101: the match just ended, dealt again from its own setup (a tutorial's rematch is the tutorial)
+  const m = game.matchSetup();
+  if (m.tutorial) return ui.onTutorial();
+  recorder.finish('quit');
+  game.reset(m);
+  ui.setGame(game);
+  recorder.start(game);
+  renderer.resetWorld();
+  ui.firstFocus = false;
+  centerOnHall();
+};
 ui.onLoad = (data) => {
   recorder.finish('quit');
   game.restore(data);

@@ -23,5 +23,18 @@ const { chromium } = require('playwright');
  await p.keyboard.press('Escape'); await p.waitForTimeout(200); console.log('council closed by Esc', await p.evaluate(()=>document.getElementById('council').classList.contains('hidden')));
  await p.keyboard.press('c'); await p.waitForTimeout(200); await p.keyboard.press('c'); await p.waitForTimeout(200); console.log('council toggles with C', await p.evaluate(()=>document.getElementById('council').classList.contains('hidden')));
  await p.locator('button:has-text("Map")').first().click(); await p.waitForTimeout(600); await step('HUD Map'); await p.keyboard.press('Escape'); await p.waitForTimeout(400);
+ // T101: the end card's Rematch deals the same valley again (fits 1366x768)
+ await p.setViewportSize({width:1366,height:768});
+ const seed0=await p.evaluate(()=>{const g=window.__seven.game; g.outcome={result:'defeat',reason:'Smoke test: the line has ended.'}; return g.seed;}); await p.waitForTimeout(800);
+ const rb=await p.locator('#eRematch').boundingBox(); console.log('end card Rematch fits 1366x768', !!rb && rb.x>=0 && rb.y>=0 && rb.x+rb.width<=1366 && rb.y+rb.height<=768);
+ await p.click('#eRematch'); await p.waitForTimeout(900);
+ console.log('rematch', await p.evaluate((s0)=>{const g=window.__seven.game; return g.seed===s0 && !g.outcome && g.time<5 && document.getElementById('end').classList.contains('hidden');}, seed0));
+ // after Keep looking the Skirmish panel's Restart this valley is the way back (T-190)
+ await p.evaluate(()=>{const g=window.__seven.game; g.outcome={result:'defeat',reason:'Smoke test again.'};}); await p.waitForTimeout(800); await p.click('#eStay'); await p.waitForTimeout(300);
+ await p.locator('button:has-text("Menu")').first().click(); await p.waitForTimeout(500); await clickHot('hSkirmish');
+ const mr=await p.locator('#mRestart').boundingBox(); console.log('Restart this valley shown and fits', !!mr && mr.y+mr.height<=768);
+ await p.click('#mRestart'); await p.waitForTimeout(900);
+ console.log('restart', await p.evaluate((s0)=>{const g=window.__seven.game; return g.seed===s0 && !g.outcome && g.time<5;}, seed0));
+ await p.screenshot({path:'/tmp/ui-smoke.png'});
  await p.screenshot({path:'/tmp/ui-smoke.png'});
  console.log('errors', errs); await b.close();})();

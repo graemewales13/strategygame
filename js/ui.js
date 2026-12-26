@@ -195,6 +195,7 @@ export class UI {
     $('groupBar').addEventListener('dblclick', (e) => { const b = e.target.closest('[data-grp]'); if (b) this.recallGroup(b.dataset.grp, true); });
     $('btnSpeed').onclick = () => { this.speed = this.speed === 1 ? 2 : this.speed === 2 ? 4 : 1; $('btnSpeed').textContent = this.speed + 'x'; };
     $('eNew').onclick = () => this.newValley();
+    $('eRematch').onclick = () => this.rematch();
     $('eStay').onclick = () => $('end').classList.add('hidden');
 
     const cmd = $('cmdPanel');
@@ -1969,6 +1970,7 @@ export class UI {
     window.addEventListener('keydown', () => { if (!splash.classList.contains('hidden')) leave(); }, true);
     if (new URLSearchParams(location.search).get('start') === '1') { splash.classList.add('hidden'); }
     $('mNew').onclick = () => this.newValley();
+    $('mRestart').onclick = () => { if (this.started && !this.game.outcome && !confirm('Restart this valley from the first minute? The match in progress ends (save first with F5 if you want to keep it).')) return; this.rematch(); };   // (T101: after Keep looking the end card's Rematch is gone; this is the way back to it)
     $('mMap').onclick = () => { this.closeMenu(true); this.toggleCampaign(); };
     $('mQuit').onclick = () => { $('quit').classList.remove('hidden'); };
     $('mFog').onchange = (e) => { cfg.fog = e.target.checked; this.game.setFog(cfg.fog); this.mini.t = 0; this.keepSetup(); };
@@ -1989,6 +1991,7 @@ export class UI {
     const g = this.game;
     $('mSeed').value = g.seed; $('mSeedShow').textContent = g.seed;
     $('mBegin').textContent = this.started ? 'Resume the Valley' : 'Begin the Valley';
+    $('mRestart').classList.toggle('hidden', !this.started);
     $('mFog').checked = !!g._fog;   // the real setting (the title view lifts fog for display only)
     $('mHouses').querySelectorAll('button').forEach((b) => b.classList.toggle('on', +b.dataset.n === this.cfg.houses));
     $('mDiff').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.d === this.cfg.diff));
@@ -2184,6 +2187,14 @@ export class UI {
     this.onReroll?.({ seed, houses: this.cfg.houses });
     this.started = false; this.firstFocus = false; this.refreshMenu(); this.closeMenu();
     $('end').classList.add('hidden');
+  }
+  rematch() {   // T101: the same ground, houses, tiers, handicap and people again; the menu's setup is left as the player set it
+    const tut = !!this.game.tutorial;
+    this.onRematch?.();
+    this.started = false; this.firstFocus = false; if (tut) { this.objHidden = false; this.objCollapsed = false; }   // (the lessons show their objectives, as Tutorial does)
+    this.refreshMenu(); this.closeMenu();
+    $('end').classList.add('hidden');
+    this.toast(tut ? 'The tutorial again, from the first lesson.' : `Rematch: valley ${this.game.seed}, the same houses and ground.`, 'info');
   }
   toggleCampaign() { this.campaignOpen ? this.closeCampaign() : this.openCampaign(); }
   openCampaign() { if (this.menuOpen && !this.started) return; this.campaignOpen = true; this.menuOpen = false; $('menu').classList.add('hidden'); $('mainmenu').classList.add('hidden'); $('campaign').classList.remove('hidden'); this.drawCampaign(); }

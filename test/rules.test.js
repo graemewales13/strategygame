@@ -4126,3 +4126,29 @@ test('skirmish setup (T74): houses, difficulty, tiers, handicap and fog are kept
   assert.ok((ui.match(/this\.keepSetup\(\)/g) || []).length >= 4, 'houses, difficulty, tiers/handicap and fog changes are kept');
   assert.ok(html.includes('id="mReset"'), 'a Reset setup button');
 });
+
+test('rematch (T101): the end card deals the match just ended again, from the match itself, identical to the first deal', () => {
+  const opts = { seed: 4242, houses: 4, diff: 'hard', people: 'romans', levels: [null, 'easy', 'hard'], handicap: 'rich', fog: false, size: 160 };
+  const g = new Game(opts);
+  const strip = (s) => { const d = { ...s }; delete d.saved; return JSON.stringify(d); };
+  const first = strip(g.serialize());
+  for (let i = 0; i < 200; i++) g.tick(0.05);   // ten seconds of play: the match moves on
+  const m = g.matchSetup();
+  assert.deepEqual({ seed: m.seed, houses: m.houses, diff: m.diff, size: m.size, fog: m.fog, handicap: m.handicap, tutorial: m.tutorial }, { seed: 4242, houses: 4, diff: 'hard', size: 160, fog: false, handicap: 'rich', tutorial: false });
+  assert.equal(m.levels[1], 'easy'); assert.equal(m.levels[2], 'hard'); assert.equal(m.levels[0], undefined, 'the player has no tier');
+  assert.equal(HOUSES[0].faction, 'romans', 'the player keeps his people');
+  g.reset(m);
+  assert.equal(strip(g.serialize()), first, 'the rematch opens exactly as the first deal did');
+  // a random people is dealt the same seating again, and a loaded match rematches by its own setup
+  const r = new Game({ seed: 99, houses: 3, people: 'random', size: 160 }); const seat = [...r.peopleOrder], start = strip(r.serialize());
+  for (let i = 0; i < 60; i++) r.tick(0.05);
+  const saved = r.serialize(); const l = new Game({ seed: 1, houses: 5, size: 160 }); l.restore(saved);
+  assert.deepEqual(l.matchSetup().order, seat);
+  l.reset(l.matchSetup()); assert.equal(strip(l.serialize()), start, 'a loaded match rematches as dealt');
+  // the tutorial's rematch is the tutorial; the end card offers it
+  const t = new Game({ seed: TUTORIAL.seed, houses: TUTORIAL.houses, diff: TUTORIAL.diff, tutorial: true, size: TUTORIAL.size });
+  assert.equal(t.matchSetup().tutorial, true);
+  const ui = readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8'), main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8'), html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.ok(html.includes('id="eRematch"') && ui.includes("$('eRematch').onclick") && main.includes('ui.onRematch'), 'the end card has Rematch, wired');
+  assert.ok(/if \(m\.tutorial\) return ui\.onTutorial\(\)/.test(main), 'a tutorial rematch is the tutorial');
+});

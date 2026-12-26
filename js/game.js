@@ -4994,6 +4994,12 @@ export class Game {
   // ------------------------------------------------------------------ save / load
   // A save keeps the seed (the map is regenerated, identically) plus everything that changes during play. Entities hold ids, never
   // references to each other, so plain JSON round-trips them. Fields starting with "_" are caches and are rebuilt.
+  // T101: the options that deal this very match again (Rematch on the end card): the same seed, board size, houses, seating, difficulty, fog,
+  // each rival's tier and the player's handicap, read from the match itself (a Skirmish setup changed since, or a save loaded, cannot skew it)
+  matchSetup() {
+    const levels = []; for (const p of this.players) if (p.ai && p.level) levels[p.team] = p.level;
+    return { seed: this.seed, houses: this.houses, fog: this.fogOn, ai: this.aiOn, diff: this.diffKey, order: [...this.peopleOrder], size: this.W, levels, handicap: this.players[PLAYER]?.handicap || 'fair', tutorial: !!this.tutorial };
+  }
   serialize() {
     // Everything the simulation keeps is saved, its '_' timers and caches too (a load then plays on exactly as if never saved, T05); only the
     // renderer's own '_' fields are left out, and a link to a unit, building or village inside a cache is saved as its id ({ $ref }).
