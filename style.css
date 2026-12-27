@@ -685,3 +685,5 @@ button.mini:hover { border-color: #e8c66a; }
 #logPanel .lrow .lx { flex: 1; }
 #logPanel .lrow .lgo { flex: none; color: #cdbb8a; }
 #logPanel .lrow img.ico { width: 16px; height: 16px; vertical-align: -3px; margin-right: 4px; }
+.menuleft .dailyrow { display: flex; align-items: center; gap: 8px; } .menuleft .dailyrow button { flex: none; } .menuleft .dailynote { font-size: 11px; line-height: 1.25; color: #cdbb8a; }
+.endbox p.chron img.dailymk { width: 20px; height: 20px; vertical-align: -4px; margin-right: 4px; }

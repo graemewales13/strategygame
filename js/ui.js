@@ -21,6 +21,7 @@ import { groupUnits, groupRow, cleanGroups } from './groups.js';
 import { productionRows, idleProduction, researchRow } from './production.js';
 import { labour, idleSerfs, idleChime, stores, noteStock, netRates, coinBySource, JOBS, JOB_LABEL } from './economy.js';
 import { saveSetup, clearSetup, SETUP_DEFAULTS } from './setup.js';
+import { dayKey, dayLabel, loadDaily, recordDaily, dailyNote, dailyStreak, clock as dayClock } from './daily.js';
 import { KEY_ACTIONS, loadKeys, saveKeys, rebind, actionOf, keyName, normKey, defaultKeys, GRID_KEYS, gridLabel, gridSlotOf, assignGrid, loadGrid, saveGrid, fillKeys } from './keys.js';
 
 const $ = (id) => document.getElementById(id);
@@ -93,7 +94,7 @@ export class UI {
     this.bind();
     this.buildMenu();
   }
-  setGame(game) { this.game = game; this.heard = null; this.mini.setGame(game); this.clearSel(); this.placing = null; this.setAmove(false); this.setPatrol(false); this.setFlare(false); this.endShown = false; this.sigCmd = this.sigSel = this.sigGroups = this.sigProd = this.sigLedger = ''; this.econHist = []; this.ledgerI = {}; this.idleSeen = null; this.idleChimeT = -Infinity; this.groups = {}; this.lastGroup = null; this.lastAuto = game.time; this.tutCam = null; this.tutCouncil = false; this.tutSerfs0 = game.units.filter((u) => u.team === PLAYER && u.kind === 'serf' && u.hp > 0).length; this.objKey = ''; this.objPrev = null; this.tipMem = tipMemory(); this.tipAt = this.tipLook = -1e9; this.hideTip(); this.batSeen = Math.max(0, ...(game.battleLog || []).map((r) => r.id)); this.batLook = -1e9; this.hideBattle(); this.msgLog = []; this.msgRead = 0; this.sigLog = ''; $('end').classList.add('hidden'); }   // (a new or loaded match keeps no old groups: their ids would name other men; nor the old autosave clock; nor an armed attack-move or patrol, which ate the first click on the new field: T-091)
+  setGame(game) { this.game = game; this.heard = null; this.mini.setGame(game); this.clearSel(); this.placing = null; this.setAmove(false); this.setPatrol(false); this.setFlare(false); this.endShown = false; this.sigCmd = this.sigSel = this.sigGroups = this.sigProd = this.sigLedger = ''; this.econHist = []; this.ledgerI = {}; this.idleSeen = null; this.idleChimeT = -Infinity; this.groups = {}; this.lastGroup = null; this.lastAuto = game.time; this.tutCam = null; this.tutCouncil = false; this.tutSerfs0 = game.units.filter((u) => u.team === PLAYER && u.kind === 'serf' && u.hp > 0).length; this.objKey = ''; this.objPrev = null; this.tipMem = tipMemory(); this.tipAt = this.tipLook = -1e9; this.hideTip(); this.batSeen = Math.max(0, ...(game.battleLog || []).map((r) => r.id)); this.batLook = -1e9; this.hideBattle(); this.msgLog = []; this.msgRead = 0; this.sigLog = ''; $('end').classList.add('hidden'); $('toasts').replaceChildren(); }   // (a new or loaded match keeps no old groups: their ids would name other men; nor the old autosave clock; nor an armed attack-move or patrol, which ate the first click on the new field: T-091)
 
   // ------------------------------------------------------------ selection helpers
   isSelected(e) {
@@ -1912,6 +1913,7 @@ export class UI {
     });
     $('mBegin').onclick = () => this.closeMenu();
     if ($('mTutor')) $('mTutor').onclick = () => this.startTutorial();
+    if ($('mDaily')) $('mDaily').onclick = () => this.startDaily();
     $('mBack').onclick = () => this.showMain();
     $('hContinue').onclick = () => this.closeMenu();
     // sound: browsers only start audio after a click or key, so unlock on the first one
@@ -1989,9 +1991,10 @@ export class UI {
   }
   refreshMenu() {
     const g = this.game;
-    $('mSeed').value = g.seed; $('mSeedShow').textContent = g.seed;
+    $('mSeed').value = g.seed; $('mSeedShow').textContent = g.daily ? `${g.seed} (daily valley, ${dayLabel(g.daily.day)})` : g.seed;
     $('mBegin').textContent = this.started ? 'Resume the Valley' : 'Begin the Valley';
     $('mRestart').classList.toggle('hidden', !this.started);
+    if ($('mDailyNote')) $('mDailyNote').textContent = dailyNote(loadDaily(this.setupStore()), dayKey());   // T08
     $('mFog').checked = !!g._fog;   // the real setting (the title view lifts fog for display only)
     $('mHouses').querySelectorAll('button').forEach((b) => b.classList.toggle('on', +b.dataset.n === this.cfg.houses));
     $('mDiff').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.d === this.cfg.diff));
@@ -2176,6 +2179,27 @@ export class UI {
   showMain() { this.refreshSaveBar(); $('menu').classList.add('hidden'); $('mainmenu').classList.remove('hidden'); }
   showSetup() { this.toggleSaves(false); $('mainmenu').classList.add('hidden'); $('menu').classList.remove('hidden'); this.refreshMenu(); }
   closeMenu(keepStarted) { this.toggleSaves(false); this.menuOpen = false; this.started = true; $('menu').classList.add('hidden'); $('mainmenu').classList.add('hidden'); if (!this.firstFocus) { this.focusHall(); this.firstFocus = true; } }
+  startDaily() {   // T08: today's valley, dealt the same for every player; the menu's own setup is left as it was for the next New Valley
+    if (this.started && !this.game.outcome && !confirm("Start today's daily valley? The match in progress ends (save first with F5 if you want to keep it).")) return;
+    this.onDaily?.();
+    this.started = false; this.firstFocus = false; this.refreshMenu(); this.closeMenu();
+    $('end').classList.add('hidden');
+    const d = this.game.daily?.day || dayKey();
+    this.toast(`Daily valley, ${dayLabel(d)}: ${this.game.houses} houses on the small board, Mid. End every rival line; your best time is kept. Lifting the fog takes the match off the day's board.`, 'info');
+  }
+  // T08: the end card's line for a daily valley, booking the result in the browser once a match (a save of an ended match is not booked twice)
+  dailyEnd() {
+    const g = this.game, dl = g.daily; if (!dl) return '';
+    const store = this.setupStore(), won = g.outcome?.result === 'victory';
+    if (dl.fogLifted) return `Daily valley, ${dayLabel(dl.day)}: the fog was lifted, so this match is not on the day's board.`;
+    let rec, newBest = false;
+    if (!dl.booked) { dl.booked = true; const r = recordDaily(store, dl.day, won ? 'victory' : 'defeat', g.time); rec = r.rec; newBest = won && r.newBest; if (!r.kept) return `Daily valley, ${dayLabel(dl.day)}: this browser would not keep the result.`; }
+    else rec = loadDaily(store)[dl.day] || { wins: 0, falls: 0, best: null };
+    const tries = rec.wins + rec.falls, streak = dailyStreak(loadDaily(store), dl.day);
+    const best = rec.best != null ? (newBest ? `a new best for the day: ${dayClock(rec.best)}` : `your best for the day: ${dayClock(rec.best)}`) : 'not yet conquered';
+    const mk = uiArt('marks', 'daily');   // (ARTREQUIREMENTS priority 49; plain text until painted and listed in UI_KEYS.marks)
+    return `${mk ? `<img class="dailymk" src="${mk}" alt="">` : ''}<b>Daily valley, ${esc(dayLabel(dl.day))}</b>: ${won ? 'conquered' : 'fallen'}; ${best} (${tries} ${tries === 1 ? 'try' : 'tries'})${streak > 1 ? ` · ${streak} days in a row won` : ''}.`;
+  }
   startTutorial() {   // T04: a fixed small match on Easy with three houses; the rivals keep a truce until the lessons end
     if (this.started && !this.game.outcome && !confirm('Start the tutorial? The match in progress ends (save first with F5 if you want to keep it).')) return;
     this.onTutorial?.();
@@ -2194,7 +2218,7 @@ export class UI {
     this.started = false; this.firstFocus = false; if (tut) { this.objHidden = false; this.objCollapsed = false; }   // (the lessons show their objectives, as Tutorial does)
     this.refreshMenu(); this.closeMenu();
     $('end').classList.add('hidden');
-    this.toast(tut ? 'The tutorial again, from the first lesson.' : `Rematch: valley ${this.game.seed}, the same houses and ground.`, 'info');
+    this.toast(tut ? 'The tutorial again, from the first lesson.' : `Rematch: valley ${this.game.seed}, the same houses and ground${this.game.daily ? ` (the daily valley of ${dayLabel(this.game.daily.day)}; this try counts for that day)` : ''}.`, 'info');
   }
   toggleCampaign() { this.campaignOpen ? this.closeCampaign() : this.openCampaign(); }
   openCampaign() { if (this.menuOpen && !this.started) return; this.campaignOpen = true; this.menuOpen = false; $('menu').classList.add('hidden'); $('mainmenu').classList.add('hidden'); $('campaign').classList.remove('hidden'); this.drawCampaign(); }
@@ -2213,6 +2237,7 @@ export class UI {
     const lines = [
       by != null && by >= 0 && by !== PLAYER ? `Your line was ended by ${esc(g.players[by].name)}.` : '',
       `Kings lost: ${p.kingsLost || 0} · villages held: ${g.villagesOf(PLAYER).length} · coin earned: ${Math.round(p.earnedTotal || 0)} · rival houses standing: ${standing} of ${g.players.length - 1}`,
+      this.dailyEnd(),
       o.result === 'victory' ? '' : '<i>Next time: rival houses demand tribute from about minute 7 and march on the weak. Train soldiers early, and when raiders come, put your king inside a keep or your village.</i>',
     ].filter(Boolean);
     let ch = $('endChron'); if (!ch) { ch = document.createElement('p'); ch.id = 'endChron'; ch.className = 'chron'; $('endText').after(ch); }

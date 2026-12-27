@@ -187,6 +187,7 @@ js/
   keys.js         the key map: every command's key, rebinding, grid keys
   net.js          intent/snapshot seam: LocalHost now, SocketClient stub for later
   save.js         save slots in the browser, saves to and from a file
+  daily.js        the daily valley: the seed, houses and peoples a UTC day deals, the best time to conquest kept per day in the browser, the menu's line and the streak (T08)
   setup.js        the Skirmish setup kept in the browser: houses, difficulty, each rival's tier, the handicap and the fog, cleaned on load (T74)
   render.js       isometric (2:1) canvas drawing only; reads state, never changes it
   terrain.js      painted terrain chunks (soft river banks, trails, fords) and the smoothed fog layer, drawn isometrically
@@ -316,6 +317,7 @@ Set it in the Skirmish panel or with `?diff=easy|mid|hard`. **Per house** (T60):
 
 
 ## Features added on grok
+- **Daily valley** (T08): Skirmish > *Daily valley* deals today's valley (the day counted in UTC), the same for every player: the date gives the seed, 3 to 5 houses on the small board, the peoples at the table and yours, Mid, fog on, a fair start; your own setup does not apply. The menu shows the day's houses and your best time to conquest; the end card books each try once (a win with its time, or a fall), names a new best and the days in a row won. Lifting the fog in the match takes it off the day's board. Rematch and *Restart this valley* give a fresh try at the same day. Results of the last 30 days are kept in this browser (online boards would be T17, on the `network` branch).
 - **Rematch** (T101): the end card offers *Rematch* beside *New Valley*: the very valley just ended, dealt again from the match itself (the same seed, board size, houses, peoples, difficulty, each rival's tier, your handicap and the fog), even if the Skirmish setup was changed since or the match was loaded from a save; a tutorial's rematch is the tutorial. After *Keep looking*, or in a match in progress (it asks first), Skirmish > **Restart this valley** does the same.
 - **Save / load**: the game autosaves every 90 seconds of play. Menu > **All saves** holds five named slots and the autosave (each shows the house, people, minute and when), with *Save here*, *Load* and *Delete*, and **Save to file** / **Load from file** for a `.json` copy that survives cleared site data (a save of another version, or a damaged file, is refused with the reason and the match in progress goes on). F5 / F9 and the save bar's buttons use the slot you last saved to or loaded from. Slots stay in this browser; if the browser's storage is full, a save says so and hands you the file instead. A loaded match plays on exactly as it would have without the save: the simulation draws all its chance from the match seed (the groundwork for replays, daily challenges and multiplayer).
 - **Sound**: effects and music with volume and mute in Options (button in the top bar).

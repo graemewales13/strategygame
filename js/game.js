@@ -11,6 +11,7 @@ import {
   counterOf, UNIT_CLASS, ARMY_SEEN, NOT_ARMY, MINEABLE, CAMEL_CAP, ROUTE_STOPS, ROUTE, WAREHOUSE_CAP, WAREHOUSE_KEEP, WAREHOUSE_GOODS, MARKET_RADIUS, DISTRICT, LINKS, SHELF_CAP, SHELF_RESERVE, SPY_FEE, PROCESSED,
   FOUND, COALITION, HOME_POP, INFLUENCE_HOME, DRAFT, SACK, GARRISON, VILLAGE_GARRISON, BUILDERS, DRILL, LEVY, TAVERN_ROSTER, TAVERN_REFRESH, WAYPOINTS, WANDERER_NAMES, TRAITS, ASK_DELAY, NEED, LEARNING, TECH, TECH_KEYS, TUTOR_FOE, MEDICINE, FORGE_RESERVE, GEAR, GEAR_KEYS, REFIT, CRAFT_QUEUE, FARLANDS, FARLAND_CHANCE, PERK, DEEDS, CAPTAIN, packWords, SIEGE, SIEGE_STORE, SITE_FRAGILE, BELL, KEEP_ARROWS, EXPLORE, TRAIN, unitPlural, FEAST, FEED, SIGNAL, WARCRY, routWords, BATTLE, BATTLE_CLASS, AFTERMATH, WAR_BOOK, CEDE, HEIR, HEIR_TRAITS, WORKS, MERC, CAMP, RELIEF, SHRINE } from './config.js';
 import { createMap } from './map.js';
+import { isDay } from './daily.js';
 import { makeUnit, makeBuilding, makeVillage, distTo, dist } from './entities.js';
 import { updateAI, answerFlare } from './ai.js';
 import * as dip from './diplomacy.js';
@@ -45,8 +46,9 @@ export class Game {
   // title screens show the whole valley under the menu: the view ignores fog until the match begins (never affects the sim)
   get fogOn() { return this._fog && !this.titleView; }
   set fogOn(v) { this._fog = v; }
-  reset({ seed, houses = DEFAULT_HOUSES, fog = true, ai = true, diff = 'mid', people, order, tutorial = false, size, levels = [], handicap = 'fair' } = {}) {
-    this.titleView = false;   // (the title screen's fog-free view is switched on again by the client each frame)
+  reset({ seed, houses = DEFAULT_HOUSES, fog = true, ai = true, diff = 'mid', people, order, tutorial = false, size, levels = [], handicap = 'fair', daily = null } = {}) {
+    this.titleView = false;
+    this.daily = isDay(daily) && !tutorial ? { day: daily, booked: false, fogLifted: !fog } : null;   // T08: the day of a daily valley (its result booked once; a lifted fog keeps it off the day's board)   // (the title screen's fog-free view is switched on again by the client each frame)
     this.tutorial = tutorial ? { step: 0, done: false } : null;   // T04: the lessons' place, saved; null in every other match
     this.asks = [];   // the player's envoys on the road to rival houses: { from, to, state, coin, at } (coin: offered with a peace)
     this.mercSeen = {}; this._mercSeenT = 0;   // T79: when each house last saw a man of another's company
@@ -4864,8 +4866,10 @@ export class Game {
 
   // ------------------------------------------------------------------ fog of war
   setFog(on) {
+    const was = !!this._fog;   // (T-191: Reset setup sets the fog in a match in progress; fog already on must keep what was explored)
     this.titleView = false; this.fogOn = on;
-    if (on) { this.seen.forEach((a) => a.fill(0)); this.mem.forEach((m) => { for (const k in m) delete m[k]; }); this.vmem.forEach((m) => { for (const k in m) delete m[k]; }); this.amem.forEach((m) => { for (const k in m) delete m[k]; }); }
+    if (!on && this.daily) this.daily.fogLifted = true;   // T08: a daily valley seen without fog is no longer the day's race
+    if (on && !was) { this.seen.forEach((a) => a.fill(0)); this.mem.forEach((m) => { for (const k in m) delete m[k]; }); this.vmem.forEach((m) => { for (const k in m) delete m[k]; }); this.amem.forEach((m) => { for (const k in m) delete m[k]; }); }
     this.updateVisibility(true);
   }
 
@@ -4998,7 +5002,7 @@ export class Game {
   // each rival's tier and the player's handicap, read from the match itself (a Skirmish setup changed since, or a save loaded, cannot skew it)
   matchSetup() {
     const levels = []; for (const p of this.players) if (p.ai && p.level) levels[p.team] = p.level;
-    return { seed: this.seed, houses: this.houses, fog: this.fogOn, ai: this.aiOn, diff: this.diffKey, order: [...this.peopleOrder], size: this.W, levels, handicap: this.players[PLAYER]?.handicap || 'fair', tutorial: !!this.tutorial };
+    return { seed: this.seed, houses: this.houses, fog: this.fogOn, ai: this.aiOn, diff: this.diffKey, order: [...this.peopleOrder], size: this.W, levels, handicap: this.players[PLAYER]?.handicap || 'fair', tutorial: !!this.tutorial, daily: this.daily?.day || null };
   }
   serialize() {
     // Everything the simulation keeps is saved, its '_' timers and caches too (a load then plays on exactly as if never saved, T05); only the
@@ -5010,7 +5014,7 @@ export class Game {
     }));
     const rle = (a) => { const out = []; let v = a[0], n = 0; for (let i = 0; i < a.length; i++) { if (a[i] === v && n < 65535) n++; else { out.push(v, n); v = a[i]; n = 1; } } out.push(v, n); return out; };
     return {
-      v: 1, size: this.W, seed: this.seed, peopleOrder: this.peopleOrder, houses: this.houses, fog: this.fogOn, ai: this.aiOn, diff: this.diffKey, saved: Date.now(), tutorial: this.tutorial ? { ...this.tutorial } : null,
+      v: 1, size: this.W, seed: this.seed, peopleOrder: this.peopleOrder, houses: this.houses, fog: this.fogOn, ai: this.aiOn, diff: this.diffKey, saved: Date.now(), tutorial: this.tutorial ? { ...this.tutorial } : null, daily: this.daily ? { ...this.daily } : null,
       time: this.time, seasonT: this.seasonT, seasonWarned: this.seasonWarned, nextId: this.nextId, rndA: this.rndA, rollA: this.rollA, outcome: this.outcome, forfeits: this.forfeits || 0, losses: this.losses || {}, spyIntel: this.spyIntel || {}, asks: this.asks || [], mercSeen: this.mercSeen || {},
       units: clean(this.units), buildings: clean(this.buildings), villages: clean(this.villages), wanderers: clean(this.wanderers), projectiles: clean(this.projectiles),
       players: clean(this.players), known: this.known, offers: clean(this.offers), opinion: this.opinion, whyOp: this.whyOp, letters: clean(this.letters), cool: this.cool, nextLetter: this.nextLetter, snub: this.snub, rel: this.rel, relSince: this.relSince,
@@ -5024,6 +5028,7 @@ export class Game {
     this.titleView = false;
     if (!d || d.v !== 1) throw new Error('This save is from a different version.');
     this.reset({ seed: d.seed, houses: d.houses, fog: d.fog, ai: d.ai, diff: d.diff, order: d.peopleOrder, size: d.size || 320 });   // (a save brings its own board size: T57)
+    this.daily = d.daily && isDay(d.daily.day) ? { day: d.daily.day, booked: !!d.daily.booked, fogLifted: !!d.daily.fogLifted } : null;   // (T08)
     this.tutorial = d.tutorial ? { step: d.tutorial.step | 0, done: !!d.tutorial.done, ...(Number.isInteger(d.tutorial.foe) ? { foe: d.tutorial.foe } : {}), ...(d.tutorial.retreated ? { retreated: true } : {}) } : null;
     this.time = d.time; this.seasonT = d.seasonT ?? (d.tutorial && !d.tutorial.done ? 0 : d.time); this.seasonWarned = d.seasonWarned ?? -1; this.nextId = d.nextId; this.outcome = d.outcome; this.forfeits = d.forfeits || 0; this.losses = d.losses || {}; this.spyIntel = d.spyIntel || {}; this.asks = d.asks || []; this._stance = {}; this.mercSeen = d.mercSeen || {};
     this._ug = null; this.units = d.units; this.buildings = d.buildings; this.villages = d.villages; this.wanderers = d.wanderers; this.projectiles = d.projectiles;

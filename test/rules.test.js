@@ -24,6 +24,7 @@ import { groupUnits, groupRow, cleanGroups } from '../js/groups.js';
 import { seasonText } from '../js/seasons.js';
 import { openLetter, letterKind } from '../js/letters.js';
 import * as SAVE from '../js/save.js';
+import { DAILY_KEY, DAILY_KEEP, dayKey, dayLabel, daySeed, dailySetup, cleanDaily, loadDaily, recordDaily, dailyNote, dailyStreak } from '../js/daily.js';
 import { SETUP_KEY, SETUP_DEFAULTS, cleanSetup, loadSetup, saveSetup, clearSetup, applySetup } from '../js/setup.js';
 import { noteMsg, msgRows, msgSpot, unreadMsgs, msgClock, MSG_KEEP, MSG_FILTERS } from '../js/msglog.js';
 import { productionRows, idleProduction, researchRow, IDLE_KINDS } from '../js/production.js';
@@ -4125,6 +4126,61 @@ test('skirmish setup (T74): houses, difficulty, tiers, handicap and fog are kept
   assert.ok(main.includes('applySetup(cfg, loadSetup('), 'boot restores the setup');
   assert.ok((ui.match(/this\.keepSetup\(\)/g) || []).length >= 4, 'houses, difficulty, tiers/handicap and fog changes are kept');
   assert.ok(html.includes('id="mReset"'), 'a Reset setup button');
+});
+
+test('daily valley (T08): the date deals one valley for everyone, the best time to conquest is kept per day, a lifted fog does not count', () => {
+  // the day is UTC, so one moment is one day everywhere; the same day always deals the same valley
+  assert.equal(dayKey(new Date('2026-12-27T23:59:00Z')), '2026-12-27'); assert.equal(dayKey(new Date('2026-12-28T00:00:01Z')), '2026-12-28');
+  assert.equal(dayLabel('2026-12-27'), '27 Dec 2026');
+  const a = dailySetup('2026-12-27'), b = dailySetup('2026-12-27'), c = dailySetup('2026-12-28');
+  assert.deepEqual(a, b); assert.notEqual(a.seed, c.seed, 'another day, another valley');
+  assert.ok(a.seed >= 1 && a.seed <= 1e9 && a.houses >= 3 && a.houses <= 5);
+  assert.deepEqual({ size: a.size, diff: a.diff, fog: a.fog, handicap: a.handicap, levels: a.levels }, { size: MAP_SIZES.small, diff: 'mid', fog: true, handicap: 'fair', levels: [] }, 'nothing of the player\'s own setup');
+  const strip = (s) => { const d = { ...s }; delete d.saved; return JSON.stringify(d); };
+  const g1 = new Game(a), g2 = new Game(b);
+  assert.equal(strip(g1.serialize()), strip(g2.serialize()), 'two players dealt the day open on the same ground, houses and peoples');
+  assert.deepEqual(g1.daily, { day: '2026-12-27', booked: false, fogLifted: false });
+  assert.equal(new Game({ seed: 5, size: 160, houses: 3 }).daily, null, 'a Skirmish is no daily');
+  assert.equal(new Game({ seed: 5, size: 160, houses: 3, daily: 'yesterday' }).daily, null, 'only a real day');
+  // the day goes with the match: saved, loaded, rematched; a reset to a skirmish forgets it
+  for (let i = 0; i < 40; i++) g1.tick(0.05);
+  g1.daily.booked = true;
+  const l = new Game({ seed: 1, houses: 3, size: 160 }); l.restore(g1.serialize());
+  assert.deepEqual(l.daily, { day: '2026-12-27', booked: true, fogLifted: false }, 'a booked result is not booked again after a load');
+  assert.equal(l.matchSetup().daily, '2026-12-27');
+  l.reset(l.matchSetup()); assert.deepEqual(l.daily, { day: '2026-12-27', booked: false, fogLifted: false }, 'a rematch is a fresh try at the day');
+  assert.equal(strip(l.serialize()), strip(g2.serialize()), 'the rematch opens as the day did');
+  l.reset({ seed: 9, houses: 3, size: 160 }); assert.equal(l.daily, null);
+  // lifting the fog takes the match off the day's board; putting it back does not return it
+  g2.setFog(false); assert.equal(g2.daily.fogLifted, true); g2.setFog(true); assert.equal(g2.daily.fogLifted, true);
+  // T-191: setting the fog that is already on (Reset setup in a match) keeps the explored ground and every memory; turning it back on wipes them
+  const f = new Game({ seed: 7, houses: 3, size: 160 }); for (let i = 0; i < 40; i++) f.tick(0.05);
+  f.seen[0][0] = 1; f.mem[0].x = { kind: 'keep' };
+  f.setFog(true); assert.equal(f.seen[0][0], 1, 'explored ground kept'); assert.ok(f.mem[0].x, 'memory of rival buildings kept');
+  f.setFog(false); f.setFog(true); assert.equal(f.seen[0][0], 0, 'fog put back over a lifted view starts afresh'); assert.ok(!f.mem[0].x);
+  // the kept results: a win with a time, a fall; the best is the fastest win; rubbish cleaned; a refusing store never throws
+  const mem = new Map(), store = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v), removeItem: (k) => mem.delete(k) };
+  assert.deepEqual(loadDaily(store), {});
+  assert.ok(dailyNote({}, '2026-12-27').endsWith('Not yet tried.'));
+  assert.equal(recordDaily(store, '2026-12-27', 'defeat', 600).newBest, false);
+  let r = recordDaily(store, '2026-12-27', 'victory', 1900.4); assert.ok(r.newBest && r.kept); assert.equal(r.rec.best, 1900);
+  r = recordDaily(store, '2026-12-27', 'victory', 2400); assert.equal(r.newBest, false); assert.equal(r.rec.best, 1900);
+  r = recordDaily(store, '2026-12-27', 'victory', 1500); assert.equal(r.newBest, true);
+  assert.deepEqual(loadDaily(store)['2026-12-27'], { wins: 3, falls: 1, best: 1500 });
+  assert.match(dailyNote(loadDaily(store), '2026-12-27'), /Your best: conquered in 25 min 00 s \(4 tries\)/);
+  recordDaily(store, '2026-12-26', 'victory', 3000); recordDaily(store, '2026-12-24', 'victory', 3000);
+  assert.equal(dailyStreak(loadDaily(store), '2026-12-27'), 2, 'a missed day breaks the run');
+  mem.set(DAILY_KEY, '{"2026-12-27":{"wins":"x","falls":-3,"best":"fast"},"later":{"wins":1},"2026-12-20":null}');
+  assert.deepEqual(loadDaily(store), { '2026-12-20': { wins: 0, falls: 0, best: null }, '2026-12-27': { wins: 0, falls: 0, best: null } });
+  mem.set(DAILY_KEY, 'not json'); assert.deepEqual(loadDaily(store), {});
+  const many = {}; for (let d = 1; d <= 40; d++) many[`2026-01-${String(d).padStart(2, '0')}`] = { wins: 1, falls: 0, best: 100 };
+  assert.equal(Object.keys(cleanDaily(many)).length, DAILY_KEEP, 'only the newest days are kept');
+  const refuse = { getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('full'); } };
+  assert.deepEqual(loadDaily(refuse), {}); assert.equal(recordDaily(refuse, '2026-12-27', 'victory', 100).kept, false);
+  // the menu wires it
+  const ui = readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8'), main = readFileSync(new URL('../js/main.js', import.meta.url), 'utf8'), html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.ok(html.includes('id="mDaily"') && html.includes('id="mDailyNote"') && ui.includes('this.startDaily()') && main.includes('ui.onDaily') && main.includes('dailySetup(dayKey())'));
+  assert.ok(ui.includes('this.dailyEnd()'), 'the end card books and shows the day\'s result');
 });
 
 test('rematch (T101): the end card deals the match just ended again, from the match itself, identical to the first deal', () => {

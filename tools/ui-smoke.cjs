@@ -35,6 +35,16 @@ const { chromium } = require('playwright');
  const mr=await p.locator('#mRestart').boundingBox(); console.log('Restart this valley shown and fits', !!mr && mr.y+mr.height<=768);
  await p.click('#mRestart'); await p.waitForTimeout(900);
  console.log('restart', await p.evaluate((s0)=>{const g=window.__seven.game; return g.seed===s0 && !g.outcome && g.time<5;}, seed0));
+ // T08: the daily valley: the button deals today's valley (asking first mid-match), the end card books a win once with its time
+ await p.locator('button:has-text("Menu")').first().click(); await p.waitForTimeout(500); await clickHot('hSkirmish');
+ console.log('daily note', await p.locator('#mDailyNote').innerText());
+ p.once('dialog', d=>d.accept()); await p.locator('#mDaily').scrollIntoViewIfNeeded(); await p.click('#mDaily'); await p.waitForTimeout(1200);
+ const day=await p.evaluate(()=>new Date().toISOString().slice(0,10));
+ console.log('daily dealt', await p.evaluate((d)=>{const g=window.__seven.game; return !!g.daily && g.daily.day===d && g.W===160 && g.houses>=3 && g.houses<=5 && !g.outcome && document.getElementById('menu').classList.contains('hidden');}, day));
+ const dseed=await p.evaluate(()=>{const g=window.__seven.game; g.time=1234; g.outcome={result:'victory',reason:'Smoke test: the valley is yours.'}; return g.seed;}); await p.waitForTimeout(800);
+ console.log('daily booked', await p.evaluate((d)=>{const r=JSON.parse(localStorage.getItem('auld-world.daily')||'{}')[d]; return !!r && r.wins>=1 && r.best<=1234 && /Daily valley/.test(document.getElementById('endChron').textContent);}, day));
+ await p.click('#eRematch'); await p.waitForTimeout(900);
+ console.log('daily rematch', await p.evaluate((s)=>{const g=window.__seven.game; return g.seed===s && !!g.daily && !g.daily.booked && !g.outcome;}, dseed));
  await p.screenshot({path:'/tmp/ui-smoke.png'});
  await p.screenshot({path:'/tmp/ui-smoke.png'});
  console.log('errors', errs); await b.close();})();

@@ -10,6 +10,7 @@ import { learnPlaybook } from './learn.js';
 import { initTrainPanel } from './trainui.js';
 import { TUTORIAL } from './tutorial.js';
 import { loadSetup, applySetup } from './setup.js';
+import { dailySetup, dayKey } from './daily.js';
 
 const cfg = { houses: MAX_HOUSES, fog: true, diff: 'mid', people: 'random', levels: [], handicap: 'fair' };   // (levels, handicap: per-seat tiers and the player's handicap, T60)   // (every people at the table by default; the menu offers 3 to 8. The engine and tests keep DEFAULT_HOUSES)
 try { const p = localStorage.getItem('auld.people'); if (p) cfg.people = p; } catch {}
@@ -62,6 +63,15 @@ ui.onRematch = () => {   // T101: the match just ended, dealt again from its own
   if (m.tutorial) return ui.onTutorial();
   recorder.finish('quit');
   game.reset(m);
+  ui.setGame(game);
+  recorder.start(game);
+  renderer.resetWorld();
+  ui.firstFocus = false;
+  centerOnHall();
+};
+ui.onDaily = () => {   // T08: today's valley (UTC), the same for every player; none of the menu's setup reaches it
+  recorder.finish('quit');
+  game.reset(dailySetup(dayKey()));
   ui.setGame(game);
   recorder.start(game);
   renderer.resetWorld();
