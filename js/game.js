@@ -9,7 +9,7 @@ import {
   INFLUENCE, LOYALTY_RATE, FREE_RATE, TOWN_RANGE, VILLAGE_SIZE, SUBMIT_LOYALTY, SPY_RATE, SPY_CATCH, SPY_INTEL, SPY_WATCH, RETREAT, SPY_COVER, REPAIR, DIFFICULTY, HANDICAP, LEVEL_KEYS, WAR_MIN,
   VILLAGE_KINDS, DEMOLISH, RANKS, RANK_BONUS, XP, KING, TEMPERS, SALLY, STANCES, STANCE, FORMATIONS, FORMATION, DEFEND_R, BUILD_GAP, RELATIONS, DEFAULT_RELATION, RES, MATS, ALL_GOODS, MINE_RATE, MINE_MAX_WORKERS, MINE_JOBS, SMELT, ARMS_STEEL, SCI_SILVER, SCIENCE, WARE_JOY, GOOD_LABEL,
   counterOf, UNIT_CLASS, ARMY_SEEN, NOT_ARMY, MINEABLE, CAMEL_CAP, ROUTE_STOPS, ROUTE, WAREHOUSE_CAP, WAREHOUSE_KEEP, WAREHOUSE_GOODS, MARKET_RADIUS, DISTRICT, LINKS, SHELF_CAP, SHELF_RESERVE, SPY_FEE, PROCESSED,
-  FOUND, COALITION, HOME_POP, INFLUENCE_HOME, DRAFT, SACK, GARRISON, VILLAGE_GARRISON, BUILDERS, DRILL, LEVY, TAVERN_ROSTER, TAVERN_REFRESH, WAYPOINTS, WANDERER_NAMES, TRAITS, ASK_DELAY, NEED, LEARNING, TECH, TECH_KEYS, TUTOR_FOE, MEDICINE, FORGE_RESERVE, GEAR, GEAR_KEYS, REFIT, CRAFT_QUEUE, FARLANDS, FARLAND_CHANCE, PERK, DEEDS, CAPTAIN, packWords, SIEGE, SIEGE_STORE, SITE_FRAGILE, BELL, KEEP_ARROWS, EXPLORE, TRAIN, unitPlural, FEAST, FEED, SIGNAL, WARCRY, routWords, BATTLE, BATTLE_CLASS, AFTERMATH, WAR_BOOK, CEDE, HEIR, HEIR_TRAITS, WORKS, MERC, CAMP, RELIEF, SHRINE } from './config.js';
+  FOUND, COALITION, HOME_POP, INFLUENCE_HOME, DRAFT, SACK, GARRISON, VILLAGE_GARRISON, BUILDERS, DRILL, LEVY, TAVERN_ROSTER, TAVERN_REFRESH, WAYPOINTS, WANDERER_NAMES, TRAITS, ASK_DELAY, NEED, LEARNING, TECH, TECH_KEYS, TUTOR_FOE, MEDICINE, FORGE_RESERVE, GEAR, GEAR_KEYS, REFIT, CRAFT_QUEUE, FARLANDS, FARLAND_CHANCE, PERK, DEEDS, CAPTAIN, packWords, SIEGE, SIEGE_STORE, SITE_FRAGILE, BELL, KEEP_ARROWS, EXPLORE, TRAIN, unitPlural, FEAST, FEED, SIGNAL, WARCRY, routWords, BATTLE, BATTLE_CLASS, AFTERMATH, WAR_BOOK, CEDE, HEIR, HEIR_TRAITS, WORKS, MERC, CAMP, RELIEF, SHRINE, RELIC } from './config.js';
 import { createMap } from './map.js';
 import { isDay } from './daily.js';
 import { makeUnit, makeBuilding, makeVillage, distTo, dist } from './entities.js';
@@ -115,6 +115,7 @@ export class Game {
     this.camps = []; this.nextCamp = 1;   // field camps in the open (T83): { id, team, x, y, t0, built, emptyT }
     this.cmem = Array.from({ length: n }, () => ({}));   // the foes' siege camps each house has seen before its towns, by camp id, with the men last seen by each (T91; the rivals' answer reads it, T93)
     this.shrines = []; this._shrT = 0;   // sacred sites (T82): { id, tx, ty, size, x, y, holder, who, prog, contest, t }
+    this.relics = []; this._relT = 0;   // relics (T96): { id, x, y, carrier (unit id or -1), home (building id or -1), t }
     this.walk = new Uint8Array(this.W * this.H);
     this.block = new Uint8Array(this.W * this.H);
 
@@ -142,6 +143,7 @@ export class Game {
     if (this.tutorial) this.tutorFoe();
     this.recomputeWalk();
     if (!this.tutorial && this.placeShrines(map.starts.slice(0, n))) this.recomputeWalk();   // T82 (none in the tutorial's lessons)
+    if (!this.tutorial) this.placeRelics(map.starts.slice(0, n));   // T96 (after the sites, which they keep clear of; they block nothing)
     this.updateVisibility(true);
     this.log(PLAYER, `${this.biomeLabel}. Your home village of thirty folk, three serfs and a starting purse: draft more serfs, raise a mine, a market and a keep, then claim the villages around you.`, 'info');
   }
@@ -651,6 +653,7 @@ export class Game {
     if (!u.path.length) return false;
     let step = u.speed ?? UNITS[u.kind].speed;
     if (u.task.pace && (u.task.type === 'move' || u.task.type === 'amove')) step = Math.min(step, u.task.pace);   // marching with a slower group (T02)
+    if (u.relic != null) step *= RELIC.slow;   // a relic is borne slowly (T96)
     if (u.kind === 'camel' && this._aura?.caravan.length && this.auraNear('caravan', u, PERK.caravanR)) step *= PERK.caravan;
     const tileIdx = Math.floor(u.y) * this.W + Math.floor(u.x);
     step *= (1 / (GROUND_COST[this.terrain[tileIdx]] || 1)) * dt * this.seasonWalk;   // (winter slows the march, T07)
@@ -1233,12 +1236,17 @@ export class Game {
   // ---- T82: sacred sites (SHRINE). Placed once from the map alone (no chance drawn, so every stream plays as before): spots on open ground
   // in the walkable land the homes share, clear of ore, water, fords and villages, far from every home and from each other, best where the two
   // nearest homes are about as far (between the houses). Returns how many stand.
-  placeShrines(starts) {
-    const { W, H, walk, terrain, resAt } = this, S = SHRINE.size, want = Object.entries(SHRINE.count).find(([w]) => W <= +w)?.[1] ?? 5;
-    if (!starts.length) return 0;
-    const reach = new Uint8Array(W * H), st = [];   // the ground a man can walk to from the first home
-    { const [sx, sy] = starts[0]; let best = -1, bd = 1e9; for (let y = Math.max(0, sy - 8); y < Math.min(H, sy + 12); y++) for (let x = Math.max(0, sx - 8); x < Math.min(W, sx + 12); x++) { const i = y * W + x, d = Math.hypot(x - sx - 1, y - sy - 4); if (walk[i] && d < bd) { bd = d; best = i; } } if (best < 0) return 0; reach[best] = 1; st.push(best); }
+  // the ground a man can walk to from the first home (null: none), shared by the sites and the relics
+  homeReach(starts) {
+    const { W, H, walk } = this, reach = new Uint8Array(W * H), st = [];
+    { const [sx, sy] = starts[0]; let best = -1, bd = 1e9; for (let y = Math.max(0, sy - 8); y < Math.min(H, sy + 12); y++) for (let x = Math.max(0, sx - 8); x < Math.min(W, sx + 12); x++) { const i = y * W + x, d = Math.hypot(x - sx - 1, y - sy - 4); if (walk[i] && d < bd) { bd = d; best = i; } } if (best < 0) return null; reach[best] = 1; st.push(best); }
     while (st.length) { const c = st.pop(), cx = c % W, cy = (c / W) | 0; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = cx + dx, ny = cy + dy, j = ny * W + nx; if (nx >= 0 && ny >= 0 && nx < W && ny < H && walk[j] && !reach[j]) { reach[j] = 1; st.push(j); } } }
+    return reach;
+  }
+  placeShrines(starts) {
+    const { W, H, terrain, resAt } = this, S = SHRINE.size, want = Object.entries(SHRINE.count).find(([w]) => W <= +w)?.[1] ?? 5;
+    if (!starts.length) return 0;
+    const reach = this.homeReach(starts); if (!reach) return 0;
     const minStart = W * SHRINE.start, gap = W * SHRINE.gap, cand = [];
     const edge = Math.max(8, Math.round(W * 0.08));   // (not on the board's rim: a site is for meeting in the middle)
     for (let ty = edge; ty < H - edge - S; ty += 2) for (let tx = edge; tx < W - edge - S; tx += 2) {
@@ -1302,6 +1310,86 @@ export class Game {
         this.earn(s.holder, 'shrines', SHRINE.coin * step);
         for (const v of this.villages) if (v.owner === s.holder && Math.hypot(v.x - s.x, v.y - s.y) <= SHRINE.near) v.loyalty = Math.min(100, v.loyalty + SHRINE.loyal * step);
       }
+    }
+  }
+  // ---- T96: relics (RELIC). Placed once from the map alone, like the sites (no chance drawn): tiles the homes can walk to, far from every
+  // home and from each other, clear of ore, fords, villages and the sites, best where the two nearest homes are about as far, with a spread
+  // taken from the tile itself so they do not line up. A relic lies on the ground and blocks nothing (placement audits untouched).
+  placeRelics(starts) {
+    const { W, H, terrain, resAt } = this, want = Object.entries(RELIC.count).find(([w]) => W <= +w)?.[1] ?? 4;
+    if (!starts.length) return 0;
+    const reach = this.homeReach(starts); if (!reach) return 0;
+    const minStart = W * RELIC.start, gap = W * RELIC.gap, edge = Math.max(6, Math.round(W * 0.06)), cand = [];
+    for (let ty = edge; ty < H - edge; ty += 3) for (let tx = edge; tx < W - edge; tx += 3) {
+      let ok = true;
+      for (let y = ty - 1; y <= ty + 1 && ok; y++) for (let x = tx - 1; x <= tx + 1 && ok; x++) { const i = y * W + x; if (!reach[i] || terrain[i] === T_FORD || (resAt[i] >= 0 && this.resources[resAt[i]]?.amount > 0)) ok = false; }
+      if (!ok) continue;
+      if (this.villages.some((v) => Math.max(tx - (v.tx + v.size), v.tx - tx, ty - (v.ty + v.size), v.ty - ty) < 4)) continue;
+      if (this.shrines.some((h) => Math.hypot(h.x - tx - 0.5, h.y - ty - 0.5) < 8)) continue;
+      const ds = starts.map(([sx, sy]) => Math.hypot(sx + 1.5 - tx, sy + 1.5 - ty)).sort((a, b) => a - b);
+      if (ds[0] < minStart) continue;
+      const jit = (((tx * 73856093) ^ (ty * 19349663)) >>> 0) % 1000 / 1000;   // (the tile's own spread: the same every time)
+      cand.push({ tx, ty, score: Math.min(ds[0], W * 0.35) - 0.8 * ((ds[1] ?? ds[0]) - ds[0]) + jit * W * 0.12 });
+    }
+    cand.sort((a, b) => b.score - a.score || a.ty - b.ty || a.tx - b.tx);
+    for (const c of cand) {
+      if (this.relics.length >= want) break;
+      if (this.relics.some((r) => Math.hypot(r.x - c.tx - 0.5, r.y - c.ty - 0.5) < gap)) continue;
+      this.relics.push({ id: this.relics.length + 1, x: c.tx + 0.5, y: c.ty + 0.5, carrier: -1, home: -1, t: 0 });
+    }
+    return this.relics.length;
+  }
+  relicName(r) { return `the ${['Gilded Reliquary', 'Pilgrims\' Bell', 'Abbot\'s Crozier', 'Old Gospel', 'Martyr\'s Cup'][(r.id - 1) % 5]}`; }
+  relicOf(u) { return u?.relic != null ? this.relics.find((r) => r.id === u.relic && r.carrier === u.id) || null : null; }
+  // who may take one up: a soldier, recruit, scout or the king (never a serf, camel, spy or engine), not carrying one already
+  relicBearer(u) { return u.hp > 0 && u.inside == null && u.team >= 0 && this.ranked(u) && !SIEGE.has(u.kind) && u.relic == null; }
+  // a finished building of its house that keeps relics (RELIC.holds), nearest (x, y) first; null: none
+  relicHall(team, x, y) {
+    let best = null, bd = Infinity;
+    for (const b of this.teamB(team)) if (b.team === team && b.hp > 0 && b.built >= 1 && RELIC.holds.includes(b.kind)) { const d = Math.hypot(b.x - x, b.y - y); if (d < bd) { bd = d; best = b; } }
+    return best;
+  }
+  relicsAt(b) { return this.relics.filter((r) => r.home === b.id); }
+  relicsOf(team) { return this.relics.filter((r) => r.home >= 0 && this.byId.get(r.home)?.team === team); }
+  // a relic lies free on the ground at (x, y) (a fallen carrier, a razed hall): on the nearest tile a man can stand on
+  dropRelic(r, x, y) {
+    const n = this.walk[Math.floor(y) * this.W + Math.floor(x)] ? null : this.nearestWalkable(Math.floor(x), Math.floor(y), 6, x, y);
+    r.x = n ? n[0] + 0.5 : x; r.y = n ? n[1] + 0.5 : y; r.carrier = -1; r.home = -1; r.t = this.time;
+  }
+  houseRelic(r, u, b) {
+    r.carrier = -1; r.home = b.id; r.x = b.x; r.y = b.y; r.t = this.time; u.relic = null; u.relicT = null;
+    if (u.team === PLAYER) this.log(PLAYER, `${this.relicName(r).replace(/^the /, 'The ')} is housed in your ${BUILDINGS[b.kind]?.label?.toLowerCase() || b.kind}: pilgrims bring ${Math.round(RELIC.coin * 60)} coin a minute while it stands.`, 'good', b);
+    else if (this.wasSeen(PLAYER, b.x, b.y)) this.log(PLAYER, `${this.players[u.team]?.name || 'A house'} has housed ${this.relicName(r)}.`, 'info', b);
+  }
+  updateRelics(dt) {
+    if (!this.relics.length || (this._relT += dt) < RELIC.step) return;
+    const step = this._relT; this._relT = 0;
+    for (const r of this.relics) {
+      if (r.home >= 0) {   // housed: it pays the house that holds the building
+        const b = this.byId.get(r.home);
+        if (!b || b.hp <= 0) { this.dropRelic(r, r.x, r.y + 1.5); continue; }   // (cleanup spills it first; this is a guard)
+        r.x = b.x; r.y = b.y;
+        if (this.players[b.team]?.alive) this.earn(b.team, 'relics', RELIC.coin * step);
+        continue;
+      }
+      if (r.carrier >= 0) {   // carried: it goes where its bearer goes, and is housed at the first hall of his house he reaches
+        const u = this.byId.get(r.carrier);
+        if (!u || u.hp <= 0 || u.relic !== r.id) { this.dropRelic(r, r.x, r.y); continue; }
+        if (u.inside != null) { const b = this.byId.get(u.inside); if (b && b.team === u.team && b.built >= 1 && RELIC.holds.includes(b.kind)) this.houseRelic(r, u, b); continue; }
+        r.x = u.x; r.y = u.y;
+        const hall = this.relicHall(u.team, u.x, u.y);
+        if (hall && Math.hypot(hall.x - u.x, hall.y - u.y) - (hall.size || 0) / 2 <= RELIC.home) { this.houseRelic(r, u, hall); continue; }
+        if (hall && u.task.type === 'idle' && !u.path.length && (u.relicT ?? -1e9) <= this.time - 5) {   // an idle bearer walks it home by himself (at most once each 5 s if no way is found)
+          u.relicT = this.time; u.task = { type: 'move' }; this.setPathToEntity(u, hall);
+        }
+        continue;
+      }
+      let who = null;   // lying free: the first bearer (lowest id) within reach takes it up
+      for (const u of this.unitsNear(r.x, r.y, RELIC.pick + 1)) if (this.relicBearer(u) && Math.hypot(u.x - r.x, u.y - r.y) <= RELIC.pick) { who = u; break; }
+      if (!who) continue;
+      r.carrier = who.id; who.relic = r.id; who.relicT = null; r.t = this.time;
+      if (who.team === PLAYER) this.log(PLAYER, `Your ${UNITS[who.kind]?.label?.toLowerCase() || 'man'} has found ${this.relicName(r)}: ${this.relicHall(PLAYER, who.x, who.y) ? 'he carries it home to a keep or temple, slowly' : 'raise a keep or a temple to house it'}.`, 'good', who);
+      else if (this.wasSeen(PLAYER, r.x, r.y) && this.vis[PLAYER][Math.floor(r.y) * this.W + Math.floor(r.x)]) this.log(PLAYER, `${this.players[who.team]?.name || 'A house'} has taken up ${this.relicName(r)}.`, 'info', r);
     }
   }
   // T91: the nearest building or village of house `of` within r of (x, y) (null: none), what a camp of its foe sits before
@@ -3940,7 +4028,7 @@ export class Game {
     this.updateWanderers(dt);
     this.updateSally(dt);
     this.updateUnits(dt); this.updateGear(dt); this.separate(dt); this.autoCamels(dt);
-    this.updateProjectiles(dt); this.updateBattles(dt); this.updateNeeds(dt); this.updateWorks(dt); this.updateMercs(); this.updateCamps(dt); this.updateShrines(dt);
+    this.updateProjectiles(dt); this.updateBattles(dt); this.updateNeeds(dt); this.updateWorks(dt); this.updateMercs(); this.updateCamps(dt); this.updateShrines(dt); this.updateRelics(dt);
     if (this.aiOn) updateAI(this, dt);
     this.cleanup();
     this.checkEnd(dt);
@@ -4944,6 +5032,7 @@ export class Game {
     let rebuilt = false;
     if (this.units.some((u) => u.hp <= 0)) {
       for (const u of this.units) if (u.hp <= 0) {
+        if (u.relic != null) { const r = this.relicOf(u); if (r) { this.dropRelic(r, u.x, u.y); if (u.team === PLAYER) this.log(PLAYER, `Your bearer is slain: ${this.relicName(r)} lies where he fell.`, 'bad', r, { ping: true }); } }   // (T96)
         // one who dies inside (a soldier deserting for want of pay from a keep) leaves its roll too, or the keep counts him for ever (T-058)
         if (u.inside != null) { const t = this.byId.get(u.inside); if (t?.garrison) t.garrison = t.garrison.filter((id) => id !== u.id); if (t?.engines) t.engines = t.engines.filter((id) => id !== u.id); }
         this.byId.delete(u.id);
@@ -4951,7 +5040,10 @@ export class Game {
       this.units = this.units.filter((u) => u.hp > 0); this._ug = null;   // (the grid is filed afresh when next asked)
     }
     if (this.buildings.some((b) => b.hp <= 0)) {
-      for (const b of this.buildings) if (b.hp <= 0) { this.ejectAll(b); this.byId.delete(b.id); }
+      for (const b of this.buildings) if (b.hp <= 0) {
+        for (const r of this.relicsAt(b)) { this.dropRelic(r, b.x, b.y + (b.size || 2) / 2 + 1); if (b.team === PLAYER) this.log(PLAYER, `Your ${BUILDINGS[b.kind]?.label?.toLowerCase() || b.kind} is gone: ${this.relicName(r)} lies spilled in the ruins.`, 'bad', r, { ping: true }); }   // (T96)
+        this.ejectAll(b); this.byId.delete(b.id);
+      }
       this.buildings = this.buildings.filter((b) => b.hp > 0);
       rebuilt = true;
     }
@@ -5020,8 +5112,8 @@ export class Game {
       players: clean(this.players), known: this.known, offers: clean(this.offers), opinion: this.opinion, whyOp: this.whyOp, letters: clean(this.letters), cool: this.cool, nextLetter: this.nextLetter, snub: this.snub, rel: this.rel, relSince: this.relSince,
       alertT: this.alertT, winHold: this.winHold, richHold: this.richHold, named: this.named.map((x) => (x ? [...x] : [])),
       resAmt: this.resources.map((r) => r.amount), resCov: this.resources.filter((r) => r.covered).map((r) => r.id), seen: this.seen.map(rle), vis: this.vis.map(rle), mem: this.mem, vmem: this.vmem, amem: this.amem, battles: this.battles, battleLog: this.battleLog, nextBattle: this.nextBattle, warBook: this.warBook, warsPast: this.warsPast,
-      coalitions: this.coalitions, wrongs: this.wrongs, coalEnd: this.coalEnd, nextCoalition: this.nextCoalition, camps: this.camps, nextCamp: this.nextCamp, cmem: this.cmem, shrines: this.shrines,
-      timers: clean({ _shrT: this._shrT, visT: this.visT, _opT: this._opT, _crewT: this._crewT, _crewV: this._crewV, _refitT: this._refitT, _sallyT: this._sallyT, _inflT: this._inflT, _infl: this._infl, _stance: this._stance || {}, _batT: this._batT, _coalT: this._coalT, _needT: this._needT, _needN: this._needN, _mercSeenT: this._mercSeenT }),   // (the houses' cached readings of each other: a load re-reading them early played on differently, T-055)
+      coalitions: this.coalitions, wrongs: this.wrongs, coalEnd: this.coalEnd, nextCoalition: this.nextCoalition, camps: this.camps, nextCamp: this.nextCamp, cmem: this.cmem, shrines: this.shrines, relics: this.relics,
+      timers: clean({ _shrT: this._shrT, _relT: this._relT, visT: this.visT, _opT: this._opT, _crewT: this._crewT, _crewV: this._crewV, _refitT: this._refitT, _sallyT: this._sallyT, _inflT: this._inflT, _infl: this._infl, _stance: this._stance || {}, _batT: this._batT, _coalT: this._coalT, _needT: this._needT, _needN: this._needN, _mercSeenT: this._mercSeenT }),   // (the houses' cached readings of each other: a load re-reading them early played on differently, T-055)
     };
   }
   restore(d) {
@@ -5045,6 +5137,7 @@ export class Game {
     const deref = (x) => { if (!x || typeof x !== 'object') return x; if (x.$ref != null && Object.keys(x).length === 1) return this.byId.get(x.$ref) || null; for (const k in x) x[k] = deref(x[k]); return x; };
     for (const e of [...this.units, ...this.buildings, ...this.villages]) for (const k in e) if (k[0] === '_') e[k] = deref(e[k]);
     this.floaters = []; this.fx = []; this.alerts = []; this.events.length = 0;
+    this.relics = Array.isArray(d.relics) ? d.relics : []; this._relT ??= 0;   // (an older save: no relics, T96)
     this.shrines = d.shrines || [];   // (an older save: no sacred sites, T82; set before the walk grid, which their stones block)
     this.recomputeWalk();
     if (d.vis && d.timers) { this.vis = d.vis.map(unrle); Object.assign(this, deref(d.timers)); }   // fog and timers exactly as saved

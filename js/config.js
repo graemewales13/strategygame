@@ -509,6 +509,17 @@ export const RELIEF = { look: 5, pull: 28, min: 3, odds: 1.3, by: 3, bell: 14, a
 // once each `again` s, when they keep `spare` idle fighters besides.
 export const SHRINE = { count: { 160: 3, 320: 4, 400: 5 }, size: 2, r: 4, take: 18, coin: 1.2, near: 30, loyal: 0.03, vil: 6, start: 0.14, gap: 0.2, step: 0.5,
   ai: { after: 180, look: 8, reach: 75, guard: 3, spare: 4, again: 60 } };
+// T96 relics (T82 slice 2; AoE II's relics, AoE IV's relic garrisons): `count` relics per board size lie in the wild, placed once from the map
+// alone (no chance drawn), on ground the homes can walk to, far from every home (`start` x board) and from each other (`gap` x board), clear of
+// villages and sacred sites. A soldier, recruit, scout or the king (never a serf, a camel or an engine) who comes within `pick` tiles of one
+// lying free takes it up and walks at `slow` of his pace; an idle carrier walks home by himself to the nearest finished building of a kind in
+// `holds` of his house, and within `home` tiles of it (or inside it) the relic is housed there for good: it pays that building's house `coin` a
+// second (income 'relics'). A carrier slain drops it where he fell; a building razed spills its relics beside it; a building that changes
+// hands keeps them for its new house. Never a win (DEMANDS: conquest only).
+// ai: from `after` s a rival sends one idle fighter or scout, once a relic each `again` s, to the nearest relic lying free that its eyes have
+// seen within `reach` tiles of its seat, when it keeps `spare` idle fighters besides; it looks each `look` s.
+export const RELIC = { count: { 160: 3, 320: 4, 400: 4 }, start: 0.16, gap: 0.16, pick: 1.3, home: 3, coin: 0.6, slow: 0.7, step: 0.5, holds: ['keep', 'temple'],
+  ai: { after: 120, look: 7, reach: 90, again: 90, spare: 2 } };
 export const SEASON = {
   len: 150, warn: 45, aiStore: 1.2, aiLead: 60,
   field: { r: 18, hurt: 0.004, floor: 0.4 },
@@ -752,4 +763,4 @@ export const WAGE_FREE = 4;            // soldiers kept on the household: no pay
 export const BROKE = { fight: 0.7, desertEvery: 30, grace: 20 };
 export const SELL = { rate: 0.6, glut: 60, decay: 0.6, floor: 0.35 };   // a market buys your stockpile at 60% of worth; each unit sold lowers the price (glut), which recovers
 export const TAX = 0.011;              // coin per second per villager in a village you hold, at full loyalty
-export const INCOME_SOURCES = ['mining', 'panning', 'market', 'tavern', 'temple', 'tax', 'tribute', 'trade', 'sales', 'loot', 'shrines'];
+export const INCOME_SOURCES = ['mining', 'panning', 'market', 'tavern', 'temple', 'tax', 'tribute', 'trade', 'sales', 'loot', 'shrines', 'relics'];

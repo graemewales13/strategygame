@@ -4,7 +4,7 @@
 
 import { deliberate, DIPLO, stance, pressWar, STANCE, coalitionOf, leaderName, record } from './diplomacy.js';
 import { curveAt, blendPlan, lerp, clamp } from './learn.js';
-import { BUILDINGS, ROUTE, UNITS, NODE_RES, PLAYER, MATS, MINE_MAX_WORKERS, KING, WAGE_FREE, ALL_GOODS, RES_VALUE, CAPTAIN, FOUND, DOCTRINE, HOUSES, GEAR, GEAR_KEYS, GUARD, GARRISON, SPY_COVER, SIEGE, SIEGE_STORE, BELL, PATROL, EXPLORE, FEAST, FEED, NEED, WORKS, SIGNAL, COUNTER, COUNTER_AI, UNIT_CLASS, DEFEND_R, WARCRY, COALITION, HEIR, MERC, CAMP, RELIEF, SHRINE } from './config.js';
+import { BUILDINGS, ROUTE, UNITS, NODE_RES, PLAYER, MATS, MINE_MAX_WORKERS, KING, WAGE_FREE, ALL_GOODS, RES_VALUE, CAPTAIN, FOUND, DOCTRINE, HOUSES, GEAR, GEAR_KEYS, GUARD, GARRISON, SPY_COVER, SIEGE, SIEGE_STORE, BELL, PATROL, EXPLORE, FEAST, FEED, NEED, WORKS, SIGNAL, COUNTER, COUNTER_AI, UNIT_CLASS, DEFEND_R, WARCRY, COALITION, HEIR, MERC, CAMP, RELIEF, SHRINE, RELIC } from './config.js';
 
 const WAR_AFTER_DEFAULT = 600;   // seconds of peace before any house marches on another: time to build an economy and an army first
 const PLAN = [
@@ -299,6 +299,7 @@ function think(game, team, p) {
   breakSiege(game, team, p, seat, t);
   comeUnbidden(game, team, p, seat, t);
   guardShrines(game, team, p, seat, t);
+  fetchRelics(game, team, p, seat, t);
   feedVillages(game, team, p, t);
   answerNeeds(game, team, p, t);
   courtVillages(game, team, p, seat, army, need, t);
@@ -929,13 +930,14 @@ export function breakSiege(game, team, p, seat, t) {
 }
 
 // T82: a rival sends a small guard to a sacred site: the nearest one within SHRINE.ai.reach of its seat that stands free or is held by a house
-// it is at war with (never an ally's or a friend's at peace), once each SHRINE.ai.again s, from SHRINE.ai.after s, when it keeps SHRINE.ai.spare
+// it is at war with (never an ally's or a friend's at peace, nor one a house not at war with it is taking or stands on: T-194), once each SHRINE.ai.again s, from SHRINE.ai.after s, when it keeps SHRINE.ai.spare
 // idle fighters besides; the guard walks there with attack-move and stands (idle on the site, it is on call for the house's next muster).
 export function guardShrines(game, team, p, seat, t) {
   const A = SHRINE.ai;
   if (!game.shrines?.length || t < A.after || t < (p.shrineLook || 0)) return;
   p.shrineLook = t + A.look;
-  const want = game.shrines.filter((s) => (s.holder === -1 || game.isEnemy(team, s.holder)) && Math.hypot(s.x - seat.x, s.y - seat.y) <= A.reach && (p.shrineGo?.[s.id] ?? -1e9) <= t - A.again)
+  const friendThere = (s) => (s.who >= 0 && s.who !== team && s.prog > 0 && !game.isEnemy(team, s.who)) || Object.keys(game.shrineMen(s)).some((o) => +o !== team && !game.isEnemy(team, +o));   // T-194: a house not at war with it is taking it or stands there: a guard would only hold it in contest for good
+  const want = game.shrines.filter((s) => (s.holder === -1 || game.isEnemy(team, s.holder)) && Math.hypot(s.x - seat.x, s.y - seat.y) <= A.reach && (p.shrineGo?.[s.id] ?? -1e9) <= t - A.again && !friendThere(s))
     .sort((a, b) => Math.hypot(a.x - seat.x, a.y - seat.y) - Math.hypot(b.x - seat.x, b.y - seat.y) || a.id - b.id);
   const s = want[0]; if (!s) return;
   if ((game.shrineMen(s)[team] || 0) > 0) return;   // (its men are there already: they are taking it)
@@ -945,6 +947,24 @@ export function guardShrines(game, team, p, seat, t) {
   const go = idle.slice(0, A.guard);
   (p.shrineGo ||= {})[s.id] = t;
   game.setStance(go, 'aggressive'); game.cmdAttackMove(go, s.x, s.y + SHRINE.size);
+}
+
+// T96: a rival fetches a relic: the nearest one lying free that its eyes have seen within RELIC.ai.reach of its seat, once a relic each
+// RELIC.ai.again s, from RELIC.ai.after s, when it has a hall to house it (a finished keep or temple) and keeps RELIC.ai.spare idle fighters
+// besides the one it sends (a scout first: they are quick). The bearer, once he has it, walks it home by the rules (updateRelics).
+export function fetchRelics(game, team, p, seat, t) {
+  const A = RELIC.ai;
+  if (!game.relics?.length || t < A.after || t < (p.relicLook || 0)) return false;
+  p.relicLook = t + A.look;
+  if (!game.relicHall(team, seat.x, seat.y)) return false;
+  const want = game.relics.filter((r) => r.carrier < 0 && r.home < 0 && game.wasSeen(team, r.x, r.y) && Math.hypot(r.x - seat.x, r.y - seat.y) <= A.reach && (p.relicGo?.[r.id] ?? -1e9) <= t - A.again)
+    .sort((a, b) => Math.hypot(a.x - seat.x, a.y - seat.y) - Math.hypot(b.x - seat.x, b.y - seat.y) || a.id - b.id);
+  const r = want[0]; if (!r) return false;
+  const idle = game.units.filter((u) => u.team === team && u.kind !== 'king' && game.relicBearer(u) && u.task.type === 'idle' && u.reliefIn == null)
+    .sort((a, b) => (a.kind === 'scout' ? 0 : 1) - (b.kind === 'scout' ? 0 : 1) || Math.hypot(a.x - r.x, a.y - r.y) - Math.hypot(b.x - r.x, b.y - r.y) || a.id - b.id);
+  if (idle.length < 1 + A.spare) return false;
+  (p.relicGo ||= {})[r.id] = t;
+  return game.cmdMove([idle[0]], r.x, r.y);
 }
 
 // T-164: a house whose ruled ground holds nothing left to gather (every tree, grain and ore node on it used up) left its serfs idle for

@@ -4,7 +4,7 @@ import {
   PLAYER, DISTRICT, HOUSES, T_WATER, T_FORD, T_DIRT, UNITS, BUILDINGS, INFLUENCE, STORES, HAUL, T_GRASS, T_DRY, MATS, GOOD_COLOR, GOOD_LABEL, MINE_JOBS, packOf, SIEGE, SIGNAL, WARCRY, AFTERMATH } from './config.js';
 import { TerrainCache, FogLayer } from './terrain.js';
 import { gfx } from './gfx.js';
-import { tinted, ramSprite, camelSprite, oreSprite, mineSprite, paintedMine, IMG, SIMG, VIMG, FUNIT, UIART, ORE_ART, AFTER_ART, armedKey, factionSprite, siegeSprite, SHRINE_ART } from './art.js';
+import { tinted, ramSprite, camelSprite, oreSprite, mineSprite, paintedMine, IMG, SIMG, VIMG, FUNIT, UIART, ORE_ART, AFTER_ART, armedKey, factionSprite, siegeSprite, SHRINE_ART, RELIC_ART } from './art.js';
 import { battleLitter, battleMarks } from './battle.js';
 import { WOMEN } from './names.js';
 
@@ -142,6 +142,7 @@ export class Renderer {
     }
     for (const w of g.wanderers || []) if (isVis(w.x, w.y) && w.x > x0 && w.x < x1 && w.y > y0 && w.y < y1) items.push({ o: w, k: 5, z: w.x + w.y + 0.2 });
     for (const sh of g.shrines || []) if (isSeen(sh.x, sh.y) && inView(sh)) items.push({ o: sh, k: 8, z: sh.tx + sh.ty + sh.size * 2 - 1 });   // sacred sites (T82)
+    for (const r of g.relics || []) if (r.carrier < 0 && r.home < 0 && isVis(r.x, r.y) && r.x > x0 && r.x < x1 && r.y > y0 && r.y < y1) items.push({ o: r, k: 9, z: r.x + r.y });   // relics lying free, where your eyes are (T96)
     for (const f of g.fx || []) if (f.kind === 'ruin' && g.time - f.born < RUIN_LIFE && (isVis(f.x, f.y) || (f.pv && isSeen(f.x, f.y))) && f.x > x0 && f.x < x1 && f.y > y0 && f.y < y1) items.push({ o: f, k: 6, z: f.tx + f.ty + f.size * 2 - 1.5 });
     this.orderAround(items);
     // where each village's name and folk count are printed (T-145): a unit's name label there is left out, so the two never print over each other
@@ -158,6 +159,7 @@ export class Renderer {
       else if (it.k === 6) this.ruin(ctx, e, g, z);
       else if (it.k === 7) this.remembered(ctx, e, ui, t, z);
       else if (it.k === 8) this.shrine(ctx, e, g, isVis(e.x, e.y), t, z);
+      else if (it.k === 9) { const [rx, ry] = this.toScreen(e.x, e.y); ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(rx, ry, 11 * z, 5 * z, 0, 0, 7); ctx.fill(); this.relicChest(ctx, rx, ry - 2 * z, 22 * z, t, e.id); this.hit(e, 'relic', rx - 13 * z, ry - 24 * z, rx + 13 * z, ry + 4 * z); }
       else this.prop(ctx, e, z);
     }
     for (const u of g.units) u.hidden = false; // re-set each tick by infiltrators
@@ -476,6 +478,23 @@ export class Renderer {
     }
     ctx.restore();
     this.hit(s, 'shrine', sx - 40 * z, sy - 40 * z, sx + 40 * z, sy + 18 * z);
+  }
+  // a relic chest (T96): the painted chest (ARTREQUIREMENTS priority 48) once delivered, else an oak box with iron straps, a pitched lid with a
+  // gilt ridge and a warm glow at the seam, drawn in code; (x, y) is the foot of the chest, w its width
+  relicChest(ctx, x, y, w, t, id = 0) {
+    const img = RELIC_ART.relic;
+    ctx.save();
+    const glow = 0.35 + Math.sin(t * 2.5 + id) * 0.15, gr = ctx.createRadialGradient(x, y - w * 0.45, 0, x, y - w * 0.45, w * 0.9);
+    gr.addColorStop(0, `rgba(255,214,120,${glow})`); gr.addColorStop(1, 'rgba(255,190,80,0)'); ctx.fillStyle = gr; ctx.fillRect(x - w, y - w * 1.4, w * 2, w * 1.6);
+    if (img) { const h = (img.height / img.width) * w; ctx.drawImage(img, x - w / 2, y - h, w, h); ctx.restore(); return; }
+    const bw = w * 0.8, bh = w * 0.42, lh = w * 0.26, lw = Math.max(1, w / 18);
+    ctx.lineWidth = lw; ctx.strokeStyle = '#1e140a';
+    ctx.fillStyle = '#6b4424'; ctx.fillRect(x - bw / 2, y - bh, bw, bh); ctx.strokeRect(x - bw / 2, y - bh, bw, bh);   // the oak body
+    ctx.fillStyle = '#7d5530'; ctx.beginPath(); ctx.moveTo(x - bw / 2, y - bh); ctx.lineTo(x - bw * 0.38, y - bh - lh); ctx.lineTo(x + bw * 0.38, y - bh - lh); ctx.lineTo(x + bw / 2, y - bh); ctx.closePath(); ctx.fill(); ctx.stroke();   // the pitched lid
+    ctx.fillStyle = '#d8b04a'; ctx.fillRect(x - bw * 0.38, y - bh - lh - lw, bw * 0.76, lw * 1.6);   // the gilt ridge
+    ctx.fillStyle = '#2c2a28'; for (const f of [-0.28, 0.28]) ctx.fillRect(x + bw * f - lw, y - bh - lh * 0.8, lw * 2, bh + lh * 0.8);   // iron straps
+    ctx.fillStyle = `rgba(255,220,140,${0.5 + glow * 0.5})`; ctx.fillRect(x - bw / 2 + lw, y - bh - lw * 0.5, bw - lw * 2, lw);   // light at the seam of the lid
+    ctx.restore();
   }
   aftermath(ctx, g, x0, y0, x1, y1, isSeen, isVis, z) {
     const list = battleLitter(g, PLAYER); if (!list.length) return;
@@ -994,6 +1013,7 @@ export class Renderer {
     ctx.restore();
     this.hit(u, 'unit', sx - w * 0.4, sy - h * foot - bob, sx + w * 0.4, sy + 3 * z);
     if (u.carry && u.carry.amount > 0.5) { ctx.fillStyle = { food: '#c23a56', wood: '#8a5a2a', gold: GOLD }[u.carry.kind]; ctx.strokeStyle = '#1b130b'; ctx.lineWidth = 1; const bx = sx + (flip ? -1 : 1) * w * 0.3, by = sy - h * 0.75 - bob; ctx.fillRect(bx - 4 * z, by, 8 * z, 7 * z); ctx.strokeRect(bx - 4 * z, by, 8 * z, 7 * z); }
+    if (u.relic != null) this.relicChest(ctx, sx + (flip ? 1 : -1) * w * 0.32, sy - h * 0.55 - bob, 14 * z, t, u.relic);   // a relic borne in his arms (T96)
     if (this.game.steadied?.(u)) this.cryRing(ctx, u, sx, sy, t, z);   // steadied by the king's war cry (T61)
     if (ui?.isSelected(u)) { ctx.strokeStyle = '#f0e2a0'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(sx, sy + 1 * z, 15 * z, 7.5 * z, 0, 0, 7); ctx.stroke(); }
     if (u.name && (ui?.isSelected(u) || (z >= 1.15 && !this.onVillageLabel(sx, sy + 15 * z, u.name.split(' ')[0].length * 3.2 * Math.min(1.3, z)))) && u.team === PLAYER) { ctx.font = `${Math.round(10 * Math.min(1.3, z))}px Georgia, serif`; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(20,12,4,.85)'; ctx.fillStyle = ui?.isSelected(u) ? '#f6e8b0' : 'rgba(240,226,176,.75)'; ctx.strokeText(u.name.split(' ')[0], sx, sy + 15 * z); ctx.fillText(u.name.split(' ')[0], sx, sy + 15 * z); ctx.textAlign = 'start'; }
@@ -1200,6 +1220,13 @@ export class Minimap {
       ctx.beginPath(); ctx.moveTo(x, y - 5); ctx.lineTo(x + 5, y); ctx.lineTo(x, y + 5); ctx.lineTo(x - 5, y); ctx.closePath();
       ctx.fillStyle = s.holder >= 0 ? HOUSES[s.holder].accent : '#b9b4a6'; ctx.fill(); ctx.strokeStyle = '#000'; ctx.lineWidth = 1; ctx.stroke();
       ctx.fillStyle = '#f4ecd8'; ctx.fillRect(x - 0.5, y - 2.5, 1, 5); ctx.fillRect(x - 2, y - 1, 4, 1);   // (a small cross: a holy place)
+    }
+    for (const r of g.relics || []) {   // relics (T96): a gold square where one lies on ground you have seen, and a carried one wherever it goes (seen by all); a housed one is not marked
+      if (r.home >= 0 || (r.carrier < 0 && g.fogOn && !seen[Math.floor(r.y) * g.W + Math.floor(r.x)])) continue;
+      const x = r.x * sx, y = r.y * sy, c = r.carrier >= 0 ? g.byId.get(r.carrier) : null;
+      ctx.fillStyle = c ? HOUSES[c.team]?.accent || '#d8b04a' : '#d8b04a'; ctx.strokeStyle = '#000'; ctx.lineWidth = 1;
+      ctx.fillRect(x - 2.5, y - 2.5, 5, 5); ctx.strokeRect(x - 2.5, y - 2.5, 5, 5);
+      if (c) { ctx.fillStyle = '#d8b04a'; ctx.fillRect(x - 1, y - 1, 2, 2); }
     }
     const blink = (g.time * 4) % 1 < 0.5;
     for (const u of g.units) {

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { HOUSES, MAP_W, MAP_SIZES } from '../js/config.js';
 import { Game } from '../js/game.js';
-import { makeCamps as aiMakeCamps, reachForWork, breakSiege, guardShrines, comeUnbidden } from '../js/ai.js';
-import { shrineRows, shrineWords, shrineTip } from '../js/shrines.js';
+import { makeCamps as aiMakeCamps, reachForWork, breakSiege, guardShrines, comeUnbidden, fetchRelics } from '../js/ai.js';
+import { shrineRows, shrineWords, shrineTip, relicRows, relicWords, relicTip, relicLine, relicRule } from '../js/shrines.js';
 import { treasury, huntGoal, updateAI, findSpot, townBell, patrolBounds, exploreAbroad, holdFeast, feedVillages, answerNeeds, regroup, warCry as aiWarCry, noteFoes, answerMix } from '../js/ai.js';
 import { Renderer } from '../js/render.js';
 import { OBJECTIVES } from '../js/objectives.js';
@@ -4058,6 +4058,103 @@ test('sacred sites (T82): placed from the map alone between the houses, clear of
   guardShrines(k, team, kp, ks, S.ai.after + 1); assert.ok(km.every((u) => u.task.type === 'idle'), 'at peace with the holder');
   assert.ok(readFileSync(new URL('../js/render.js', import.meta.url), 'utf8').includes('this.shrine(ctx, e, g'), 'drawn on the field');
   assert.ok(readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8').includes('Sacred sites'), 'listed on the Council');
+});
+
+test('T-194: a rival sends no shrine guard to a site a house not at war with it is taking or stands on (allies held each other in contest for good)', () => {
+  const S = CONFIG.SHRINE, h = new Game({ seed: 5, houses: 3, ai: false, size: 160 }), team = 2, hp = h.players[team], seat = h.seatOf(team);
+  const site = h.shrines.slice().sort((a, b) => Math.hypot(a.x - seat.x, a.y - seat.y) - Math.hypot(b.x - seat.x, b.y - seat.y))[0];
+  h.rel[1][2] = h.rel[2][1] = 'alliance';
+  const ally = [0, 1].map((i) => h.addUnit('footman', 1, site.x - 1 + i * 2, site.y + site.size));
+  for (let i = 0; i < 10; i++) h.updateShrines(0.5);
+  assert.equal(site.who, 1); assert.ok(site.prog > 0);
+  Array.from({ length: S.ai.guard + S.ai.spare }, (_, i) => h.addUnit('footman', team, seat.x + 3 + (i % 4), seat.y + 4 + Math.floor(i / 4)));
+  guardShrines(h, team, hp, seat, S.ai.after + 1);
+  assert.equal(hp.shrineGo?.[site.id], undefined, 'not to the site its ally is taking');
+  for (let i = 0; i < 2 * S.take; i++) h.updateShrines(0.5);
+  assert.equal(site.holder, 1, 'the ally takes it, unhindered');
+  // at war with the house taking it, the guard goes
+  for (const u of ally) u.hp = 0; h.cleanup(); site.holder = -1; site.who = 1; site.prog = 0.3;
+  h.rel[1][2] = h.rel[2][1] = 'war'; hp.shrineLook = 0;
+  guardShrines(h, team, hp, seat, S.ai.after + 2);
+  assert.equal(hp.shrineGo?.[site.id], S.ai.after + 2, 'a foe\'s taking is no bar');
+});
+
+test('relics (T96): placed from the map alone, far from the homes; taken up by a fighter (never a serf), borne slowly, walked home when idle, housed at a keep or temple for coin; dropped by a slain bearer, spilled from a razed hall, kept by a hall taken; saved; rivals fetch them', () => {
+  const R = CONFIG.RELIC;
+  for (const size of [160, 320, 400]) {
+    const g = new Game({ seed: 5, houses: 4, ai: false, size }), want = Object.entries(R.count).find(([w]) => size <= +w)[1];
+    assert.equal(g.relics.length, want, `${want} relics on a ${size} board`);
+    assert.deepEqual(new Game({ seed: 5, houses: 4, ai: false, size }).relics, g.relics, 'the same seed, the same relics');
+    for (const r of g.relics) {
+      assert.equal(g.walk[Math.floor(r.y) * g.W + Math.floor(r.x)], 1, 'on ground a man can stand on');
+      for (let t = 0; t < 4; t++) { const st = g.seatOf(t); assert.ok(Math.hypot(st.x - r.x, st.y - r.y) >= size * R.start - 3, 'far from every home'); }
+      assert.equal(r.carrier, -1); assert.equal(r.home, -1);
+    }
+    for (const a of g.relics) for (const b of g.relics) if (a !== b) assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= size * R.gap);
+  }
+  assert.equal(new Game({ seed: 5, houses: 3, ai: false, size: 160, tutorial: true }).relics.length, 0, 'none in the tutorial');
+  const g = new Game({ seed: 5, houses: 3, ai: false, size: 160 }), r = g.relics[0], p = g.players[PLAYER];
+  assert.ok(!g.relicHall(PLAYER, r.x, r.y), 'no keep or temple at the start');
+  // a serf takes nothing; a footman does, and walks slower with it
+  const serf = g.addUnit('serf', PLAYER, r.x, r.y); for (let i = 0; i < 4; i++) g.updateRelics(0.5);
+  assert.equal(r.carrier, -1, 'a serf takes nothing'); serf.hp = 0; g.cleanup();
+  const man = g.addUnit('footman', PLAYER, r.x + 0.5, r.y); g.updateRelics(0.5);
+  assert.equal(r.carrier, man.id); assert.equal(man.relic, r.id); assert.equal(g.relicOf(man), r);
+  assert.ok(g.events.some((e) => /has found the/.test(e.text) && /raise a keep or a temple/.test(e.text)));
+  assert.match(relicLine(g, man), /no keep or temple/);
+  { const a = g.addUnit('footman', PLAYER, 10, 10), b = g.addUnit('footman', PLAYER, 10, 12); b.relic = 99;
+    g.setPath(a, 30, 10); g.setPath(b, 30, 12); a.task = b.task = { type: 'move' }; g.follow(a, 1); g.follow(b, 1);
+    assert.ok(Math.abs((b.x - 10) / (a.x - 10) - R.slow) < 0.05, 'a bearer walks at RELIC.slow of his pace'); a.hp = b.hp = 0; b.relic = null; g.cleanup(); }
+  // a second relic is not taken by a man already bearing one
+  const r2 = g.relics[1]; man.x = r2.x; man.y = r2.y; g.ugMove(man); g.updateRelics(0.5);
+  assert.equal(r2.carrier, -1, 'one relic a man'); assert.equal(r.x, man.x, 'the relic goes with its bearer');
+  // slain: dropped where he fell
+  man.hp = 0; g.cleanup();
+  assert.equal(r.carrier, -1); assert.equal(r.home, -1); assert.ok(Math.hypot(r.x - r2.x, r.y - r2.y) < 2, 'dropped where he fell');
+  assert.ok(g.events.some((e) => /Your bearer is slain/.test(e.text)));
+  // a keep: an idle bearer walks it home by himself and it is housed there, paying the keep's house
+  const seat = g.seatOf(PLAYER), keep = g.addBuilding('keep', PLAYER, Math.round(seat.x) + 6, Math.round(seat.y) + 6, true); g.recomputeWalk();
+  const bearer = g.addUnit('scout', PLAYER, r.x, r.y); g.updateRelics(0.5);
+  assert.equal(r.carrier, bearer.id); assert.match(relicLine(g, bearer), /to the keep/);
+  g.updateRelics(0.5); assert.equal(bearer.task.type, 'move', 'an idle bearer walks home'); assert.ok(bearer.path.length > 0);
+  for (let i = 0; i < 4000 && r.home < 0; i++) g.tick(0.1);
+  assert.equal(r.home, keep.id, 'housed at the keep'); assert.equal(bearer.relic, null);
+  assert.ok(g.events.some((e) => /is housed in your keep/.test(e.text)));
+  assert.deepEqual(g.relicsOf(PLAYER), [r]); assert.deepEqual(g.relicsAt(keep), [r]);
+  const gold0 = p.gold; g._relT = 0; g.updateRelics(0.5); g.updateRelics(0.5);
+  assert.ok(Math.abs(p.gold - gold0 - R.coin) < 1e-6, 'pilgrims pay the house that holds it');
+  assert.equal(relicWords(g, r).state, 'housed'); assert.match(relicTip(g, r), /Relic/); assert.ok(relicRows(g)[0].mine, 'your own first');
+  assert.ok(relicRows(g).every((x) => x.r.home >= 0 || x.r.carrier >= 0 || g.wasSeen(PLAYER, x.r.x, x.r.y)), 'only relics you know of');
+  // saved and restored
+  const g2 = new Game({ seed: 5, houses: 3, ai: false, size: 160 }).restore(JSON.parse(JSON.stringify(g.serialize())));
+  assert.deepEqual(g2.relics, g.relics); assert.equal(g2.relicsAt(g2.byId.get(keep.id)).length, 1);
+  { const d = JSON.parse(JSON.stringify(g.serialize())); delete d.relics; assert.equal(new Game({ seed: 5, houses: 3, ai: false, size: 160 }).restore(d).relics.length, 0, 'an older save keeps none'); }
+  // a hall taken keeps the relic for its new house; razed, it spills it
+  keep.team = 1; g._bIdx = null; const g1 = g.players[1].gold; g.updateRelics(0.5); g.updateRelics(0.5);
+  assert.ok(g.players[1].gold > g1, 'the hall\'s new house draws it'); assert.deepEqual(g.relicsOf(1), [r]);
+  keep.team = PLAYER; g._bIdx = null; keep.hp = 0; g.cleanup();
+  assert.equal(r.home, -1); assert.equal(r.carrier, -1); assert.equal(g.walk[Math.floor(r.y) * g.W + Math.floor(r.x)], 1, 'spilled on open ground');
+  assert.ok(g.events.some((e) => /lies spilled in the ruins/.test(e.text)));
+  // a fallen house's bearer drops it too
+  const foeMan = g.addUnit('footman', 1, r.x, r.y); g.updateRelics(0.5); assert.equal(r.carrier, foeMan.id);
+  assert.equal(relicWords(g, r).state, 'borne', 'a relic borne is seen by all'); g.eliminate(1); assert.equal(r.carrier, -1);
+  // a rival fetches the nearest relic its eyes have seen, once it has a hall and spare fighters
+  const h = new Game({ seed: 5, houses: 3, ai: false, size: 160 }), team = 2, hp = h.players[team], hs = h.seatOf(team);
+  const near = h.relics.slice().sort((a, b) => Math.hypot(a.x - hs.x, a.y - hs.y) - Math.hypot(b.x - hs.x, b.y - hs.y))[0];
+  const men = Array.from({ length: R.ai.spare + 1 }, (_, i) => h.addUnit('footman', team, hs.x + 3 + i, hs.y + 5));
+  h.seen[team].fill(1);
+  assert.equal(fetchRelics(h, team, hp, hs, R.ai.after + 1), false, 'no hall: it does not go');
+  h.addBuilding('keep', team, Math.round(hs.x) + 6, Math.round(hs.y) + 6, true); h.recomputeWalk(); hp.relicLook = 0;
+  assert.equal(fetchRelics(h, team, hp, hs, R.ai.after - 1), false, 'not before RELIC.ai.after');
+  assert.ok(Math.hypot(near.x - hs.x, near.y - hs.y) <= R.ai.reach, 'a relic within reach of the seat');
+  assert.equal(fetchRelics(h, team, hp, hs, R.ai.after + 1), true);
+  assert.equal(men.filter((u) => u.task.type === 'move').length, 1, 'one man sent'); assert.equal(hp.relicGo[near.id], R.ai.after + 1);
+  hp.relicLook = 0; assert.equal(fetchRelics(h, team, hp, hs, R.ai.after + 2), false, 'too few left to spare, and that relic is called for');
+  h.seen[team].fill(0); const k = new Game({ seed: 5, houses: 3, ai: false, size: 160 }), kp = k.players[team], ks = k.seatOf(team);
+  Array.from({ length: R.ai.spare + 1 }, (_, i) => k.addUnit('footman', team, ks.x + 3 + i, ks.y + 5)); k.addBuilding('keep', team, Math.round(ks.x) + 6, Math.round(ks.y) + 6, true); k.recomputeWalk();
+  if (k.fogOn) { k.seen[team].fill(0); assert.equal(fetchRelics(k, team, kp, ks, R.ai.after + 1), false, 'unseen: not fetched'); }
+  assert.ok(CONFIG.INCOME_SOURCES.includes('relics')); assert.match(relicRule(), /wins nothing/);
+  assert.ok(readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8').includes('>Relics</div>'), 'listed on the Council');
 });
 
 test('allied sight (T98): allies see what each other sees now; not what an ally once saw, not an ally\'s ally; explored ground; meeting still needs your own eyes; ends with the alliance', () => {

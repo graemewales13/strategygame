@@ -57,6 +57,9 @@ const AFTER_PAINTED = [];
 // Not probed until a state is listed in SHRINE_PAINTED; until then render.js draws the stone ring in code.
 export const SHRINE_ART = {};
 const SHRINE_PAINTED = [];
+// the relic chest (T96, ARTREQUIREMENTS priority 48): RELIC_ART.relic once 'relic' is listed in RELIC_PAINTED; until then render.js draws it in code
+export const RELIC_ART = {};
+const RELIC_PAINTED = [];
 // painted ground tiles cut from the terrain sheet: TILES[kind][variant], kind = grass dry sand rock dirt snow
 export const TILE_KINDS = ['grass', 'dry', 'sand', 'rock', 'dirt', 'snow'];
 export const TILES = {};
@@ -85,6 +88,7 @@ export function loadArt() {
   for (const k of ORE_PAINTED) for (const v of ['', '_half']) one(ORE_ART, k + v, `assets/shared/resources/${k}${v}.png`);
   for (const k of AFTER_PAINTED) one(AFTER_ART, k, `assets/shared/aftermath/${k}.png`);
   for (const k of SHRINE_PAINTED) one(SHRINE_ART, k, `assets/shared/sites/shrine_${k}.png`);
+  for (const k of RELIC_PAINTED) one(RELIC_ART, k, `assets/shared/sites/${k}.png`);
   for (const sz of ['1tile']) for (const k of VILLAGE_ART_KEYS) jobs.push(new Promise((res) => { const i = new Image(); i.onload = () => { VIMG[sz][k] = i; res(); }; i.onerror = () => res(); i.src = `assets/shared/villages/${sz}/${k}.png`; }));
   for (const n of SHARED) jobs.push(new Promise((res) => { const i = new Image(); i.onload = () => { SIMG[n.split('/')[1]] = i; res(); }; i.onerror = () => res(); i.src = `assets/shared/${n}.png`; }));
   return Promise.all(jobs);
