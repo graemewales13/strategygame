@@ -677,6 +677,11 @@ export const HEIR = { age: [16, 27], aiEvery: 15,
     diplomat: { label: 'Diplomat', glyph: '✉', warm: 12, pull: 1.5, tip: 'Raised at the courts of other houses. Crowned: every house that knows yours warms by 12, and the new ruler sways villages half again as strongly.' },
   } };
 export const HEIR_TRAITS = Object.keys(HEIR.traits);
+// T69: royal marriages. A house gives an heir of its line in marriage to another's: the heir leaves the line (one fewer life), and the two
+// houses are joined for good: `lift` opinion each way at the wedding, `tie` of ties in how they read each other, an alliance needing `ease`
+// less goodwill, and when one's king falls its kin by marriage are warmed by `mourn` (they stood by it). `keep` heirs must stay in the giver's
+// line; `need` is the goodwill the other house asks first; AI houses wed among themselves when they like each other by `ai` more than that.
+export const MARRY = { lift: 25, tie: 0.35, ease: 15, mourn: 8, keep: 1, need: 15, ai: 10, cool: 300 };
 // T57: the tutorial's last lessons are a war on one scripted weak rival, the house nearest the learner: its king has no heirs (one kill
 // ends the line) and its AI keeps a fraction of the army it would raise (`army`), so a learner's first band can win the war he is taught.
 export const TUTOR_FOE = { heirs: 0, army: 0.3 };

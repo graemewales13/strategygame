@@ -44,7 +44,7 @@ export const TIPS = [
     when: (g) => (g.players[PLAYER].routs || 0) > 0 },
   { id: 'king', title: 'Your king has fallen',
     text: `The heir-apparent takes the crown in ${KING.heir} seconds, at your seat or wherever your house still holds, and reigns by that heir's trait (a soldier, a steward or a diplomat). When the king and every heir are dead, your house falls: the king's card ({key:king}) names the heirs left and lets you choose the next. Keep the new king out of the fighting.`,
-    when: (g) => g.players[PLAYER].heirAt != null || g.players[PLAYER].heirs < KING.heirs },
+    when: (g) => g.players[PLAYER].heirAt != null || (g.players[PLAYER].kingsLost || 0) > 0 },   // (a king fallen, not an heir given in marriage, T-196)
   { id: 'seat', title: 'Your seat is lost',
     text: 'Losing the seat does not end your house, but your king is now a fugitive every house can see on the map. Raise a keep and win a village to rebuild, and keep him guarded.',
     when: (g) => !g.seatOf(PLAYER) },

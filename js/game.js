@@ -9,7 +9,7 @@ import {
   INFLUENCE, LOYALTY_RATE, FREE_RATE, TOWN_RANGE, VILLAGE_SIZE, SUBMIT_LOYALTY, SPY_RATE, SPY_CATCH, SPY_INTEL, SPY_WATCH, RETREAT, SPY_COVER, REPAIR, DIFFICULTY, HANDICAP, LEVEL_KEYS, WAR_MIN,
   VILLAGE_KINDS, DEMOLISH, RANKS, RANK_BONUS, XP, KING, TEMPERS, SALLY, STANCES, STANCE, FORMATIONS, FORMATION, DEFEND_R, BUILD_GAP, RELATIONS, DEFAULT_RELATION, RES, MATS, ALL_GOODS, MINE_RATE, MINE_MAX_WORKERS, MINE_JOBS, SMELT, ARMS_STEEL, SCI_SILVER, SCIENCE, WARE_JOY, GOOD_LABEL,
   counterOf, UNIT_CLASS, ARMY_SEEN, NOT_ARMY, MINEABLE, CAMEL_CAP, ROUTE_STOPS, ROUTE, WAREHOUSE_CAP, WAREHOUSE_KEEP, WAREHOUSE_GOODS, MARKET_RADIUS, DISTRICT, LINKS, SHELF_CAP, SHELF_RESERVE, SPY_FEE, PROCESSED,
-  FOUND, COALITION, HOME_POP, INFLUENCE_HOME, DRAFT, SACK, GARRISON, VILLAGE_GARRISON, BUILDERS, DRILL, LEVY, TAVERN_ROSTER, TAVERN_REFRESH, WAYPOINTS, WANDERER_NAMES, TRAITS, ASK_DELAY, NEED, LEARNING, TECH, TECH_KEYS, TUTOR_FOE, MEDICINE, FORGE_RESERVE, GEAR, GEAR_KEYS, REFIT, CRAFT_QUEUE, FARLANDS, FARLAND_CHANCE, PERK, DEEDS, CAPTAIN, packWords, SIEGE, SIEGE_STORE, SITE_FRAGILE, BELL, KEEP_ARROWS, EXPLORE, TRAIN, unitPlural, FEAST, FEED, SIGNAL, WARCRY, routWords, BATTLE, BATTLE_CLASS, AFTERMATH, WAR_BOOK, CEDE, HEIR, HEIR_TRAITS, WORKS, MERC, CAMP, RELIEF, SHRINE, RELIC } from './config.js';
+  FOUND, COALITION, HOME_POP, INFLUENCE_HOME, DRAFT, SACK, GARRISON, VILLAGE_GARRISON, BUILDERS, DRILL, LEVY, TAVERN_ROSTER, TAVERN_REFRESH, WAYPOINTS, WANDERER_NAMES, TRAITS, ASK_DELAY, NEED, LEARNING, TECH, TECH_KEYS, TUTOR_FOE, MEDICINE, FORGE_RESERVE, GEAR, GEAR_KEYS, REFIT, CRAFT_QUEUE, FARLANDS, FARLAND_CHANCE, PERK, DEEDS, CAPTAIN, packWords, SIEGE, SIEGE_STORE, SITE_FRAGILE, BELL, KEEP_ARROWS, EXPLORE, TRAIN, unitPlural, FEAST, FEED, SIGNAL, WARCRY, routWords, BATTLE, BATTLE_CLASS, AFTERMATH, WAR_BOOK, CEDE, HEIR, HEIR_TRAITS, WORKS, MERC, CAMP, RELIEF, SHRINE, RELIC, MARRY } from './config.js';
 import { createMap } from './map.js';
 import { isDay } from './daily.js';
 import { makeUnit, makeBuilding, makeVillage, distTo, dist } from './entities.js';
@@ -115,6 +115,7 @@ export class Game {
     this.camps = []; this.nextCamp = 1;   // field camps in the open (T83): { id, team, x, y, t0, built, emptyT }
     this.cmem = Array.from({ length: n }, () => ({}));   // the foes' siege camps each house has seen before its towns, by camp id, with the men last seen by each (T91; the rivals' answer reads it, T93)
     this.shrines = []; this._shrT = 0;   // sacred sites (T82): { id, tx, ty, size, x, y, holder, who, prog, contest, t }
+    this.weds = [];   // royal marriages (T69): { from (the house that gave the heir), to, heir: { name, age, trait }, t }
     this.relics = []; this._relT = 0;   // relics (T96): { id, x, y, carrier (unit id or -1), home (building id or -1), t }
     this.walk = new Uint8Array(this.W * this.H);
     this.block = new Uint8Array(this.W * this.H);
@@ -745,6 +746,7 @@ export class Game {
       case 'demand': return this.askOf(team, it.other, 'demand', { amount: it.amount || 60 });
       case 'askwar': return this.askOf(team, it.other, 'askwar', { target: it.target });
       case 'askaid': return this.askOf(team, it.other, 'askaid', { amount: it.amount || 80 });
+      case 'marry': return this.marry(team, it.other, Number.isInteger(it.heir) ? it.heir : -1);   // T69: an heir given in marriage
       case 'coalition': return this.callCoalition(team, it.other);   // T68: call the houses that fear it to war on it together
       case 'context': return this.contextCommand(team, it.ids, it.x, it.y, !!it.queue, it.want);
       default: return null;
@@ -4600,6 +4602,40 @@ export class Game {
     if (team === PLAYER) this.log(PLAYER, `${h.name}, the ${HEIR.traits[h.trait].label.toLowerCase()}, is named heir-apparent, to take the crown if the king falls.`, 'info');
     return true;
   }
+  // ---- T69: royal marriages. House a gives heir i of its line (-1: the youngest) in marriage to house b: judged by b (judge('marry')),
+  // the heir leaves a's line for good, and the two houses are joined (dip.wed): opinion each way, a tie in how they read each other,
+  // an alliance easier, and kin warmed when either's king falls. Why a may not offer, or null (`quiet`: the AI's own check, no deny).
+  marryWhy(a, b, quiet = false) {
+    if (a === b || !this.alive(a) || !this.alive(b)) return 'There is no such house.';
+    if (!this.known[a]?.[b]) return 'You have not met them.';
+    if (!quiet && !this.players[b].ai) return 'Only rival lords answer at once.';
+    if (this.rel[a][b] === 'war') return 'End the war first.';
+    if (dip.wed(this, a, b)) return 'Your houses are already joined by marriage.';
+    if (this.truce?.(a, b)) return 'Not while the lessons last.';
+    const line = this.lineOf(a);
+    if (line.length <= MARRY.keep) return line.length ? `${shortName(line[0].name)} is the last heir of the line: he must stay to carry it on.` : 'There is no heir left to give: the king is the last of his line.';
+    if (!dip.cooled(this, a, b, 'marry')) return `${HOUSES[b].short} has heard a match from you lately.`;
+    return null;
+  }
+  marry(a, b, i = -1) {
+    this.diploNote = '';
+    const why = this.marryWhy(a, b); if (why) return this.deny(a, why);
+    const line = this.lineOf(a), k = i >= 0 && i < line.length ? i : line.length - 1;
+    dip.stamp(this, a, b, 'marry');
+    const j = dip.judge(this, 'marry', a, b), who = `${dip.leaderName(this, b)} of ${HOUSES[b].short}`;
+    if (!j.ok) { this.opinionShift(b, a, -2); dip.record(this, b, a, 'marry', `${who} refuses the match: ${j.why}`, 'declined'); return this.deny(a, j.why); }
+    const [h] = line.splice(k, 1), p = this.players[a];
+    p.heirs = Math.max(0, (p.heirs ?? KING.heirs) - 1);
+    this.weds.push({ from: a, to: b, heir: { name: h.name, age: h.age, trait: h.trait }, t: this.time });
+    this.opinionShift(a, b, MARRY.lift, 'joined our lines by marriage'); this.opinionShift(b, a, MARRY.lift, 'joined our lines by marriage');
+    this._stance = {};
+    const text = `${h.name} of ${HOUSES[a].short} weds into the line of ${HOUSES[b].short}: the two houses are kin.`;
+    dip.record(this, a, b, 'marry', text, a === PLAYER || b === PLAYER ? 'accepted' : 'note');
+    if (a === PLAYER) this.log(PLAYER, `${who} accepts: ${h.name} weds into his line. Your houses are kin (+${MARRY.lift} goodwill each way, an alliance easier); your line has ${p.heirs} heir${p.heirs === 1 ? '' : 's'} now.`, 'good');
+    else if (b === PLAYER) this.log(PLAYER, text, 'good');
+    else if (this.known[PLAYER]?.[a] || this.known[PLAYER]?.[b]) this.log(-1, text, 'info');
+    return true;
+  }
   // an heir crowned: his name, age and trait are the new king's, and the trait tells at once (a soldier's strength, a diplomat's welcome)
   reignBegins(k, h) {
     const p = this.players[k.team], t = HEIR.traits[h.trait]; if (!t) return;
@@ -4620,6 +4656,7 @@ export class Game {
     if (by) this.award(by, KING.killXp);
     this.log(k.team === PLAYER || byTeam === PLAYER ? PLAYER : -1, k.team === PLAYER ? `Your ${k.title} ${shortName(k.name)} has fallen! Your soldiers lose heart until ${p.nextHeir ? `${shortName(p.nextHeir.name)} the ${HEIR.traits[p.nextHeir.trait].label.toLowerCase()} is crowned` : 'an heir rises'} (${p.heirs} heir${p.heirs === 1 ? '' : 's'} left after this one${p.heirs ? '' : ': guard the last of your line'}).` : `${k.title} ${shortName(k.name)} of ${HOUSES[k.team].short} has fallen!`, k.team === PLAYER ? 'bad' : 'good', k);
     if (this.opinionShift && byTeam >= 0 && byTeam !== k.team) { this.opinionShift(k.team, byTeam, -40, 'slew your king'); dip.wronged(this, k.team, byTeam, 'slew our king'); }
+    if (this.opinionShift) for (const c of dip.kinOf(this, k.team)) if (c !== byTeam) this.opinionShift(k.team, c, MARRY.mourn, 'grieved with us as kin');   // T69
   }
 
   // ---- ratings -----------------------------------------------------------------------------------------
@@ -5112,7 +5149,7 @@ export class Game {
       players: clean(this.players), known: this.known, offers: clean(this.offers), opinion: this.opinion, whyOp: this.whyOp, letters: clean(this.letters), cool: this.cool, nextLetter: this.nextLetter, snub: this.snub, rel: this.rel, relSince: this.relSince,
       alertT: this.alertT, winHold: this.winHold, richHold: this.richHold, named: this.named.map((x) => (x ? [...x] : [])),
       resAmt: this.resources.map((r) => r.amount), resCov: this.resources.filter((r) => r.covered).map((r) => r.id), seen: this.seen.map(rle), vis: this.vis.map(rle), mem: this.mem, vmem: this.vmem, amem: this.amem, battles: this.battles, battleLog: this.battleLog, nextBattle: this.nextBattle, warBook: this.warBook, warsPast: this.warsPast,
-      coalitions: this.coalitions, wrongs: this.wrongs, coalEnd: this.coalEnd, nextCoalition: this.nextCoalition, camps: this.camps, nextCamp: this.nextCamp, cmem: this.cmem, shrines: this.shrines, relics: this.relics,
+      coalitions: this.coalitions, wrongs: this.wrongs, coalEnd: this.coalEnd, nextCoalition: this.nextCoalition, camps: this.camps, nextCamp: this.nextCamp, cmem: this.cmem, shrines: this.shrines, relics: this.relics, weds: this.weds,
       timers: clean({ _shrT: this._shrT, _relT: this._relT, visT: this.visT, _opT: this._opT, _crewT: this._crewT, _crewV: this._crewV, _refitT: this._refitT, _sallyT: this._sallyT, _inflT: this._inflT, _infl: this._infl, _stance: this._stance || {}, _batT: this._batT, _coalT: this._coalT, _needT: this._needT, _needN: this._needN, _mercSeenT: this._mercSeenT }),   // (the houses' cached readings of each other: a load re-reading them early played on differently, T-055)
     };
   }
@@ -5138,6 +5175,7 @@ export class Game {
     for (const e of [...this.units, ...this.buildings, ...this.villages]) for (const k in e) if (k[0] === '_') e[k] = deref(e[k]);
     this.floaters = []; this.fx = []; this.alerts = []; this.events.length = 0;
     this.relics = Array.isArray(d.relics) ? d.relics : []; this._relT ??= 0;   // (an older save: no relics, T96)
+    this.weds = Array.isArray(d.weds) ? d.weds : [];   // (an older save: no marriages, T69)
     this.shrines = d.shrines || [];   // (an older save: no sacred sites, T82; set before the walk grid, which their stones block)
     this.recomputeWalk();
     if (d.vis && d.timers) { this.vis = d.vis.map(unrle); Object.assign(this, deref(d.timers)); }   // fog and timers exactly as saved

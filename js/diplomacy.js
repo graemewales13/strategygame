@@ -3,7 +3,7 @@
 // and jumps with gifts, broken oaths, sacked villages and slain kings. Leaders judge requests (alliance, trade, peace, "join my war", tribute, aid)
 // from opinion, relative strength and their own temper (see KING / TEMPERS in config.js). Rival leaders also write to the player and to each other:
 // the same judging code answers a human's request, an AI's request of a human (as a letter with Accept / Decline) and an AI's request of an AI.
-import { PLAYER, HOUSES, WAR_MIN, UNITS, FARLANDS, TECH, GEAR, DOCTRINE, RETREAT, PEACE_COIN, KING, SIGNAL, COALITION, CEDE, WORKS, SEASON } from './config.js';
+import { PLAYER, HOUSES, WAR_MIN, UNITS, FARLANDS, TECH, GEAR, DOCTRINE, RETREAT, PEACE_COIN, KING, SIGNAL, COALITION, CEDE, WORKS, SEASON, MARRY } from './config.js';
 import { shortName } from './names.js';
 
 export const DIPLO = {
@@ -11,8 +11,8 @@ export const DIPLO = {
   opinionEvery: 5,              // seconds between opinion drifts
   letterGap: 25,                // an AI writes to the player at most this often (overall)
   expire: { treaty: 120, joinwar: 90, tribute: 90, aid: 90 },
-  cool: { gift: 45, demand: 150, askwar: 120, askaid: 120, alliance: 90, letter: 240, coalition: 120 },
-  need: { trade: -10, alliance: 30, joinwar: 25, aid: 25 },
+  cool: { gift: 45, demand: 150, askwar: 120, askaid: 120, alliance: 90, letter: 240, coalition: 120, marry: MARRY.cool },
+  need: { trade: -10, alliance: 30, joinwar: 25, aid: 25, marry: MARRY.need },
   maxLetters: 3,                // unanswered letters waiting on the player
   minGiftGold: 10,
 };
@@ -79,12 +79,13 @@ function readStance(g, a, b) {
   // ties
   const shared = sharedEnemies(g, a, b), settledNow = g.time - g.relSince[a][b] < 240 && rel !== 'war';
   const paid = g.players[a].appeased?.[b], appeased = paid != null && g.time - paid < 300 ? 0.6 : 0;
-  const tie = { appeased, trade: rel === 'trade' ? 0.35 : 0, ally: rel === 'alliance' ? 0.8 : 0, common: 0.25 * shared.length, good: o > 0 ? (o / 100) * 0.6 : 0, far: (1 - prox) * 0.6, fresh: settledNow ? 0.5 : 0, dread: 0 };
+  const tie = { appeased, trade: rel === 'trade' ? 0.35 : 0, ally: rel === 'alliance' ? 0.8 : 0, common: 0.25 * shared.length, good: o > 0 ? (o / 100) * 0.6 : 0, far: (1 - prox) * 0.6, fresh: settledNow ? 0.5 : 0, dread: 0, kin: wed(g, a, b) ? MARRY.tie : 0 };
   const D = dread(g, a, b); if (D >= 0 && rel !== 'war') tie.dread = 0.3;   // a common dread (T62)
   why('ties', tie.appeased, 'they paid us to keep the peace');
   why('ties', tie.ally, 'we are sworn allies');
   why('ties', tie.trade, 'our caravans trade');
   why('ties', tie.common, `we share an enemy in ${shared.map((x) => nameOf(g, x)).join(' and ')}`);
+  why('ties', tie.kin, 'our houses are joined by marriage');
   why('ties', tie.good, 'there is goodwill between us');
   why('ties', tie.far, `${nameOf(g, b)} lies far away`);
   why('ties', tie.fresh, 'a peace newly made');
@@ -141,8 +142,11 @@ export function dread(g, a, b, S = null) {
 // the opinion `to` needs of `from` before it swears an alliance (judge and the AI's own proposals use the same number)
 export function allianceNeed(g, to, from) {
   const pr = pers(g, to), base = pr.temper === 'honourable' ? DIPLO.need.alliance - 8 : pr.temper === 'cunning' ? DIPLO.need.alliance - 3 : DIPLO.need.alliance;
-  return dread(g, to, from) >= 0 ? base - COALITION.ease : base;
+  return (dread(g, to, from) >= 0 ? base - COALITION.ease : base) - (wed(g, to, from) ? MARRY.ease : 0);   // (kin by marriage, T69)
 }
+// T69: the marriage that joins houses a and b (either gave the heir), or null; a fallen house's marriages are history, not ties
+export const wed = (g, a, b) => (alive(g, a) && alive(g, b) && (g.weds || []).find((w) => (w.from === a && w.to === b) || (w.from === b && w.to === a))) || null;
+export const kinOf = (g, t) => (g.weds || []).filter((w) => (w.from === t || w.to === t)).map((w) => (w.from === t ? w.to : w.from)).filter((c) => alive(g, c));
 export const cooled = (g, a, b, kind) => g.time - (g.cool[a + '>' + b + ':' + kind] ?? -1e9) >= DIPLO.cool[kind];
 export const stamp = (g, a, b, kind) => { g.cool[a + '>' + b + ':' + kind] = g.time; };
 
@@ -211,6 +215,14 @@ export function judge(g, kind, from, to, ctx = {}) {
       for (const c of alliesOf(g, to)) if (c !== from && g.rel[from][c] === 'war') return no(`${me} is bound to ${nameOf(g, c)}, whom you are fighting.`);
       if (pr.temper === 'cunning' && sFrom < sTo * 0.7) return no(`${me} sees no use in an alliance with the weak.`);
       if (pr.temper === 'warlike' && !enemiesOf(g, to).length && !sharedEnemies(g, to, from).length && D < 0) return no(`${me}: "Give me a common enemy and we will talk."`);
+      return yes();
+    }
+    case 'marry': {   // T69: `from` offers an heir of its line in marriage to `to`'s house
+      if (rel === 'war') return no('End the war first.');
+      if (wed(g, to, from)) return no(`${me}'s house and ${N} are already joined by marriage.`);
+      { const c = coalitionOf(g, to); if (c && c.against === from) return no(`${me} is sworn to a coalition against ${N}.`); }
+      if (o < DIPLO.need.marry) return no(`${me} will not join his line to ${N}'s (${attitudeLabel(o).toLowerCase()}, ${o >= 0 ? '+' : ''}${Math.round(o)}; needs ${DIPLO.need.marry}). Trade, gifts and common enemies warm him.`);
+      if (pr.temper === 'cunning' && sFrom < sTo * 0.5) return no(`${me} sees nothing to gain in kinship with so small a house.`);
       return yes();
     }
     case 'joinwar': {
@@ -581,6 +593,10 @@ export function deliberate(g, team) {
         else if (judge(g, 'peace', team, b, { coin: amount + g.cedeWorth(gives) }).ok && g.willMakePeace(b, team, amount + g.cedeWorth(gives))) { stamp(g, team, b, 'alliance'); g.setRelation(team, b, 'peace'); g.payPeace(team, b, amount); if (gives) g.cedeVillage(team, b, gives.id); }
       }
       continue;
+    }
+    // T69: two friendly rival houses join their lines by marriage (never with the player yet: that letter is slice 2)
+    if (!human && rel !== 'war' && !wed(g, team, b) && o >= DIPLO.need.marry + MARRY.ai && cooled(g, team, b, 'marry') && g.marryWhy(team, b, true) == null) {
+      if (judge(g, 'marry', team, b).ok) g.marry(team, b); else stamp(g, team, b, 'marry');   // (marry stamps it too)
     }
     // proposals among friends
     if ((rel === 'peace' || rel === 'trade') && cooled(g, team, b, 'alliance') && o >= allianceNeed(g, team, b)) {

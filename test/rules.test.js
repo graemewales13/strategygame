@@ -4305,3 +4305,58 @@ test('rematch (T101): the end card deals the match just ended again, from the ma
   assert.ok(html.includes('id="eRematch"') && ui.includes("$('eRematch').onclick") && main.includes('ui.onRematch'), 'the end card has Rematch, wired');
   assert.ok(/if \(m\.tutorial\) return ui\.onTutorial\(\)/.test(main), 'a tutorial rematch is the tutorial');
 });
+
+test('royal marriages (T69): an heir given in marriage leaves the line, judged by the other house; kin warm, ally easier, mourn a fallen king; rivals wed among themselves; saved', () => {
+  const g = new Game({ seed: 69, houses: 4, ai: false, size: MAP_SIZES.small });
+  for (let a = 0; a < 4; a++) for (let b = 0; b < 4; b++) g.known[a][b] = 1;
+  g.time = 400; for (let a = 0; a < 4; a++) for (let b = 0; b < 4; b++) if (a !== b) { g.rel[a][b] = 'peace'; g.relSince[a][b] = 0; }
+  for (const m of [1, 2, 3]) { g.players[m].ai = true; g.players[m].persona = { aggr: 0.5, greed: 0.5, honor: 0.5, wary: 0.5, temper: 'honourable' }; }
+  const heirs0 = g.players[PLAYER].heirs ?? KING.heirs, line0 = g.lineOf(PLAYER).map((h) => h.name);
+  assert.ok(line0.length >= 2, 'the line starts with two heirs or more');
+  // too little goodwill: refused with the reason, in the Correspondence, the line untouched, and the ask cools
+  g.opinion[1][PLAYER] = 0;
+  assert.equal(g.applyIntent({ team: PLAYER, type: 'marry', other: 1, heir: -1 }), false);
+  assert.match(g.diploNote, /will not join his line/);
+  assert.ok(g.letters.some((l) => /refuses the match/.test(l.text)));
+  assert.equal(g.players[PLAYER].heirs ?? KING.heirs, heirs0); assert.deepEqual(g.lineOf(PLAYER).map((h) => h.name), line0);
+  assert.match(g.marryWhy(PLAYER, 1), /heard a match/, 'a refused match cools');
+  // at war: no; with a friend: yes, and the youngest heir leaves the line
+  g.rel[PLAYER][2] = g.rel[2][PLAYER] = 'war'; assert.match(g.marryWhy(PLAYER, 2), /End the war/);
+  g.rel[PLAYER][2] = g.rel[2][PLAYER] = 'peace';
+  g.opinion[3][PLAYER] = 20; g.opinion[PLAYER][3] = 0;
+  const needBefore = allianceNeed(g, 3, PLAYER), tiesBefore = stance(g, 3, PLAYER).ties;
+  assert.ok(g.applyIntent({ team: PLAYER, type: 'marry', other: 3, heir: -1 }), g.diploNote);
+  assert.equal(g.players[PLAYER].heirs, heirs0 - 1, 'one life fewer');
+  assert.deepEqual(g.lineOf(PLAYER).map((h) => h.name), line0.slice(0, -1), 'the youngest left the line; the heir-apparent stays');
+  assert.equal(g.weds.length, 1); assert.equal(g.weds[0].heir.name, line0[line0.length - 1]);
+  assert.equal(Math.round(g.opinion[3][PLAYER]), 20 + CONFIG.MARRY.lift, 'they warm to you');
+  assert.equal(allianceNeed(g, 3, PLAYER), needBefore - CONFIG.MARRY.ease, 'an alliance needs less goodwill');
+  g._stance = {}; g.time += 10; assert.ok(stance(g, 3, PLAYER).ties > tiesBefore, 'kinship is a tie');
+  assert.ok(stance(g, 3, PLAYER).reasons.some((r) => /joined by marriage/.test(r.text)));
+  assert.match(g.marryWhy(PLAYER, 3), /already joined/, 'one marriage a pair');
+  assert.ok(!TIPS.find((t) => t.id === 'king').when(g), 'T-196: an heir given in marriage is no fallen king');
+  // the line must keep one heir
+  while (g.lineOf(PLAYER).length > CONFIG.MARRY.keep) { const p = g.players[PLAYER]; p.heirs -= 1; g.lineOf(PLAYER); }
+  assert.match(g.marryWhy(PLAYER, 2), /last heir/);
+  // the kin are warmed when the player's king falls to a third house
+  const o3 = g.opinion[PLAYER][3], k = g.kingOf(PLAYER); g.kingFalls(k, 2, null);
+  assert.equal(Math.round(g.opinion[PLAYER][3] - o3), CONFIG.MARRY.mourn, 'kin grieve with you');
+  assert.ok(TIPS.find((t) => t.id === 'king').when(g), 'a fallen king brings the tip');
+  // saved and restored
+  const l = new Game({ seed: 1, houses: 4, size: MAP_SIZES.small }); l.restore(g.serialize());
+  assert.equal(l.weds.length, 1); assert.equal(l.weds[0].to, 3);
+  l.reset({ seed: 2, houses: 4, size: MAP_SIZES.small }); assert.equal(l.weds.length, 0, 'a new match has no marriages');
+  // two friendly rivals wed among themselves when they deliberate
+  const h = new Game({ seed: 70, houses: 4, ai: false, size: MAP_SIZES.small });
+  for (let a = 0; a < 4; a++) for (let b = 0; b < 4; b++) { h.known[a][b] = 1; if (a !== b) { h.rel[a][b] = 'peace'; h.relSince[a][b] = 0; } }
+  h.time = 400; for (const m of [1, 2, 3]) { h.players[m].ai = true; h.players[m].persona = { aggr: 0.2, greed: 0.5, honor: 0.5, wary: 0.5, temper: 'honourable' }; }
+  h.opinion[1][2] = h.opinion[2][1] = 40;
+  const before = h.players[1].heirs ?? KING.heirs;
+  dip_deliberate(h, 1);
+  assert.equal(h.weds.length, 1, 'they wed'); assert.deepEqual([h.weds[0].from, h.weds[0].to], [1, 2]);
+  assert.equal(h.players[1].heirs, before - 1);
+  assert.ok(h.letters.some((l) => /weds into the line/.test(l.text)), 'the news is written');
+  // UI: the Wed button is on the card
+  const ui = readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8');
+  assert.ok(ui.includes('data-act="marry"') && ui.includes("case 'marry': this.ask('marry'"));
+});

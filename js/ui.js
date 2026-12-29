@@ -13,10 +13,10 @@ import { camelSprite, FIMG, SIMG, uiArt, RULER_ART } from './art.js';
 import { shortName } from './names.js';
 import { gfx, setQuality } from './gfx.js';
 import {
-  COALITION, NEED, SEASON, DOCTRINE, DIFFICULTY, HANDICAP, LEVEL_KEYS, counterWords, CLASS_WORD, ARMY_SEEN, answerTo, TILE, MAP_SIZES, PLAYER, KING, HOUSES, FACTIONS, UNITS, BUILDINGS, BUILD_ORDER_UI, RES, RES_LABEL, NODE_RES, VILLAGE_KINDS, AFTERMATH, WARE_JOY, DEMOLISH, BUILDERS, MIN_HOUSES, MAX_HOUSES, RELATIONS, MATS, MINEABLE, REFIT, SPY_INTEL, CAMEL_CAP, ROUTE_STOPS, ROUTE, WAREHOUSE_CAP, DISTRICT, LINKS, SPY_FEE, TRAIN, STANCES, STANCE, IDLE_ALERT, FORMATIONS, FORMATION, DRAFT, WAGE_FREE, INCOME_SOURCES, TAX, SHELF_CAP, MARKET_RADIUS, ALL_GOODS, GOOD_LABEL, GOOD_COLOR, GOOD_INFO, RES_VALUE, MINE_MAX_WORKERS, MINE_JOBS, RANKS, RANK_BONUS, SCIENCE, ARMS_STEEL, SCI_SILVER, SMELT, GARRISON, DRILL, TRAITS, ABILITIES, LEVY, VILLAGE_GARRISON, POP_HOUSING, SETTLE_FOOD, FARLANDS, DEEDS, CAPTAIN, TEMPERS, TECH, TECH_KEYS, GEAR, GEAR_KEYS, CRAFT_QUEUE, packWords, packOf, SIEGE_STORE, PEACE_COIN, CEDE, WAR_BOOK, BELL, KEEP_ARROWS, unitPlural, plural, FEAST, FEED, WARCRY, routWords, HEIR, WORKS, MERC, WAGE, TAVERN_REFRESH, CAMP, RELIC } from './config.js';
+  COALITION, NEED, SEASON, DOCTRINE, DIFFICULTY, HANDICAP, LEVEL_KEYS, counterWords, CLASS_WORD, ARMY_SEEN, answerTo, TILE, MAP_SIZES, PLAYER, KING, HOUSES, FACTIONS, UNITS, BUILDINGS, BUILD_ORDER_UI, RES, RES_LABEL, NODE_RES, VILLAGE_KINDS, AFTERMATH, WARE_JOY, DEMOLISH, BUILDERS, MIN_HOUSES, MAX_HOUSES, RELATIONS, MATS, MINEABLE, REFIT, SPY_INTEL, CAMEL_CAP, ROUTE_STOPS, ROUTE, WAREHOUSE_CAP, DISTRICT, LINKS, SPY_FEE, TRAIN, STANCES, STANCE, IDLE_ALERT, FORMATIONS, FORMATION, DRAFT, WAGE_FREE, INCOME_SOURCES, TAX, SHELF_CAP, MARKET_RADIUS, ALL_GOODS, GOOD_LABEL, GOOD_COLOR, GOOD_INFO, RES_VALUE, MINE_MAX_WORKERS, MINE_JOBS, RANKS, RANK_BONUS, SCIENCE, ARMS_STEEL, SCI_SILVER, SMELT, GARRISON, DRILL, TRAITS, ABILITIES, LEVY, VILLAGE_GARRISON, POP_HOUSING, SETTLE_FOOD, FARLANDS, DEEDS, CAPTAIN, TEMPERS, TECH, TECH_KEYS, GEAR, GEAR_KEYS, CRAFT_QUEUE, packWords, packOf, SIEGE_STORE, PEACE_COIN, CEDE, WAR_BOOK, BELL, KEEP_ARROWS, unitPlural, plural, FEAST, FEED, WARCRY, routWords, HEIR, WORKS, MERC, WAGE, TAVERN_REFRESH, CAMP, RELIC, MARRY } from './config.js';
 import { shrineRows, shrineTip, shrineRule, relicRows, relicTip, relicRule, relicLine } from './shrines.js';
 import { drawCrest, drawVale } from './render.js';
-import { intel, ranking, DIPLO, pactWhy, allianceNeed, dread, coalitionOf, coalitionAgainst, coalitionWords, coalitionCall, wrongOf } from './diplomacy.js';
+import { intel, ranking, DIPLO, pactWhy, allianceNeed, dread, coalitionOf, coalitionAgainst, coalitionWords, coalitionCall, wrongOf, wed } from './diplomacy.js';
 import { groupUnits, groupRow, cleanGroups } from './groups.js';
 import { productionRows, idleProduction, researchRow } from './production.js';
 import { labour, idleSerfs, idleChime, stores, noteStock, netRates, coinBySource, JOBS, JOB_LABEL } from './economy.js';
@@ -848,6 +848,7 @@ export class UI {
       case 'askaid': this.ask('askaid', +d.team, { amount: +d.amount }); break;
       case 'askwar': this.ask('askwar', +d.team, { target: +d.target }); break;
       case 'callcoal': this.ask('coalition', +d.team); break;   // T68
+      case 'marry': this.ask('marry', +d.team, { heir: -1 }); break;   // T69
       case 'council': this.toggleCouncil(d.team != null ? +d.team : null); break;
       case 'councilclose': this.councilOpen = false; $('council').classList.add('hidden'); break;
       case 'bgo': this.r.centerOn(+d.x, +d.y); break;
@@ -959,7 +960,8 @@ export class UI {
     const tradeWhy = rel === 'war' ? 'Make peace first' : rel === 'alliance' ? 'Allies already trade' : pend ? 'Offer sent' : '';
     const allyWhy = rel === 'war' ? 'End the war first' : pend ? 'Offer sent' : '';
     html += `<div class="drow">${btn('peace', 'Peace', peaceWhy)}${btn('trade', 'Trade', tradeWhy)}${btn('alliance', 'Alliance', allyWhy)}${btn('war', 'War', '')}</div>`;
-    if (rel === 'peace' || rel === 'trade') html += `<div class="dnote allyneed">${allianceBar(g, t)}</div>`;   // T-124: the bar an alliance must clear, before the envoy rides
+    if (rel === 'peace' || rel === 'trade') html += `<div class="dnote allyneed">${allianceBar(g, t)}</div>`;
+    html += this.marryRow(t);   // T69   // T-124: the bar an alliance must clear, before the envoy rides
     if (rel === 'war' && !me) {   // peace bought with a share of the treasury: the coin rides with the envoy and is paid only if they agree
       const purse = Math.floor(g.players[PLAYER].gold);
       html += `<div class="drow">${PEACE_COIN.shares.map((f) => { const c = Math.floor(purse * f); return `<button class="dbtn sm" data-act="treaty" data-team="${t}" data-state="peace" data-coin="${c}" ${peaceWhy || c < 10 ? 'disabled' : ''} data-tip="${encodeURIComponent(`<b>Peace and ${Math.round(f * 100)}% of our coin</b><br>Your envoy offers peace and ${c} coin. Paid only if ${esc(HOUSES[t].short)} agrees; the more coin, the likelier they take it, even while they are winning.`)}">Peace + ${Math.round(f * 100)}% (${c}c)</button>`; }).join('')}</div>`;
@@ -982,6 +984,15 @@ export class UI {
     html += `<div class="dnote">${rel === 'war' ? (wait > 0 ? `They will not parley for ${wait}s.` : 'They may take peace if they are not winning.') : rel === 'alliance' ? `Allies trade freely, never fight each other, and take up each other’s wars.${g.sharesSight(PLAYER, t) ? ' Allies share sight: you see what their people see now, and they see what yours do.' : ''} When their host marches on a foe of yours too, they say where: join them in time and they will thank you. Breaking the oath is remembered by everyone. Victory still needs every house to fall.` : rel === 'trade' ? 'Camels may use their markets. Peace cancels it; war breaks it.' : 'No fighting, no trade. A treaty lets your camels use their markets; an alliance binds you.'}</div>`;
     if (compact) html += `<div class="drow"><button class="dbtn sm" data-act="council" data-team="${t}">Open the Council ›</button></div>`;
     return html;
+  }
+  // T69: a royal marriage with house t: the kinship if there is one, else a Wed button offering the youngest heir of your line
+  marryRow(t) {
+    const g = this.game, w = wed(g, PLAYER, t), mark = uiImg('marks', 'wedding', '💍', 'tico');
+    if (w) return `<div class="dline" data-tip="${encodeURIComponent(`<b>Kin by marriage</b><br>${esc(w.heir.name)} of ${esc(HOUSES[w.from].short)} wed into the line of ${esc(HOUSES[w.to].short)} at ${Math.floor(w.t / 60)}:${String(Math.floor(w.t % 60)).padStart(2, '0')}. Kin count it among the ties that keep the peace, need ${MARRY.ease} less goodwill for an alliance, and are warmed by ${MARRY.mourn} when the other's king falls.`)}">${mark} <b>Kin by marriage</b>: ${esc(w.heir.name)} of ${w.from === PLAYER ? 'your line' : esc(HOUSES[w.from].short)} wed into ${w.to === PLAYER ? 'yours' : 'theirs'}</div>`;
+    if (!g.players[t]?.ai) return '';
+    const line = g.lineOf(PLAYER), h = line[line.length - 1], why = g.marryWhy(PLAYER, t), o = Math.round(g.opinion[t][PLAYER]);
+    const tip = `<b>Offer a royal marriage</b><br>${h ? `${esc(h.name)}, your youngest heir (${h.age}, ${esc(HEIR.traits[h.trait]?.label.toLowerCase() || '')}), weds into the line of ${esc(HOUSES[t].short)}.` : 'An heir of your line weds into theirs.'} <b>The price:</b> the heir leaves your line for good, one life fewer before your house falls; your line must keep ${MARRY.keep} heir.<br><b>The gain:</b> +${MARRY.lift} goodwill each way, kinship counted among the ties that keep the peace, an alliance needing ${MARRY.ease} less goodwill, and warmth from kin when a king falls.<br>They ask goodwill of ${MARRY.need} (now ${o >= 0 ? '+' : ''}${o}).${why ? `<br><b>Not now:</b> ${esc(why)}` : ''}`;
+    return `<div class="drow"><button class="dbtn sm" data-act="marry" data-team="${t}" ${why ? 'disabled' : ''} data-tip="${encodeURIComponent(tip)}">${mark} Wed ${h ? esc(shortName(h.name)) : 'an heir'} to their line</button></div>`;
   }
   // an entry in the correspondence list
   letterRow(l) {
