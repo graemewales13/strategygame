@@ -4360,3 +4360,64 @@ test('royal marriages (T69): an heir given in marriage leaves the line, judged b
   const ui = readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8');
   assert.ok(ui.includes('data-act="marry"') && ui.includes("case 'marry': this.ask('marry'"));
 });
+
+test('royal marriages, slice 2 (T69): a rival offers the player a match by letter; accepted, its heir weds into your line; declined or lapsed, it is spurned; kin do not band against kin', () => {
+  const mk = () => {
+    const g = new Game({ seed: 71, houses: 4, ai: false, size: MAP_SIZES.small });
+    for (let a = 0; a < 4; a++) for (let b = 0; b < 4; b++) { g.known[a][b] = 1; if (a !== b) { g.rel[a][b] = 'peace'; g.relSince[a][b] = 0; } }
+    g.time = 400; for (const m of [1, 2, 3]) { g.players[m].ai = true; g.players[m].persona = { aggr: 0.2, greed: 0.5, honor: 0.5, wary: 0.5, temper: 'honourable' }; }
+    for (const m of [1, 2, 3]) for (const n of [0, 1, 2, 3]) if (m !== n) g.opinion[m][n] = 0;
+    return g;
+  };
+  // a friendly rival writes: its own youngest heir offered into your line
+  const g = mk(); g.opinion[1][PLAYER] = 40;
+  const mine0 = g.lineOf(PLAYER).map((h) => h.name), theirs = g.lineOf(1).map((h) => h.name), heirs1 = g.players[1].heirs ?? KING.heirs;
+  dip_deliberate(g, 1);
+  const o = g.offers.find((x) => x.from === 1 && x.to === PLAYER && x.kind === 'marry');
+  assert.ok(o, 'a match comes by letter');
+  assert.equal(o.heir, theirs[theirs.length - 1]); assert.ok(o.text.includes(o.heir), 'the letter names the heir');
+  assert.equal(letterKind(o), 'A match');
+  assert.match(g.marryWhy(PLAYER, 1), /offered you a match/, 'T-198: no heir of yours given away while their own offer waits');
+  assert.equal(g.weds.length, 0, 'nothing is done before you answer');
+  dip_deliberate(g, 1); assert.equal(g.offers.filter((x) => x.kind === 'marry').length, 1, 'one letter, not one a deliberation');
+  const o1 = g.opinion[1][PLAYER];
+  assert.ok(g.applyIntent({ team: PLAYER, type: 'respond', from: 1, accept: true, id: o.id }), g.diploNote);
+  assert.equal(g.weds.length, 1); assert.deepEqual([g.weds[0].from, g.weds[0].to], [1, PLAYER]); assert.equal(g.weds[0].heir.name, o.heir);
+  assert.deepEqual(g.lineOf(PLAYER).map((h) => h.name), mine0, 'your line is untouched');
+  assert.equal(g.players[1].heirs, heirs1 - 1, 'theirs is one fewer');
+  assert.equal(Math.round(g.opinion[1][PLAYER] - o1), CONFIG.MARRY.lift);
+  assert.equal(g.letters.find((l) => l.id === o.id).state, 'accepted');
+  dip_deliberate(g, 1); assert.ok(!g.offers.some((x) => x.kind === 'marry'), 'kin write no second match');
+  // declined: they are spurned; ignored until it lapses: the same
+  const d = mk(); d.opinion[2][PLAYER] = 40; dip_deliberate(d, 2);
+  const od = d.offers.find((x) => x.kind === 'marry'); assert.ok(od);
+  const before = d.opinion[2][PLAYER];
+  assert.equal(d.applyIntent({ team: PLAYER, type: 'respond', from: 2, accept: false, id: od.id }), false);
+  assert.equal(Math.round(before - d.opinion[2][PLAYER]), CONFIG.MARRY.snub, 'a spurned match costs goodwill');
+  assert.equal(d.weds.length, 0);
+  const z = mk(); z.opinion[3][PLAYER] = 40; dip_deliberate(z, 3);
+  const oz = z.offers.find((x) => x.kind === 'marry'); assert.ok(oz); assert.equal(oz.expires - oz.t, 120);
+  const bz = z.opinion[3][PLAYER]; z.time = oz.expires + 1; z.updateDiplomacy(0.1);
+  assert.ok(!z.offers.includes(oz)); assert.equal(z.letters.find((l) => l.id === oz.id).state, 'ignored');
+  assert.ok(z.opinion[3][PLAYER] < bz, 'a match left to lapse is spurned');
+  // the heir offered is gone before the answer (wed elsewhere): the match lapses with the reason
+  const x = mk(); x.opinion[1][PLAYER] = 40; dip_deliberate(x, 1);
+  const ox = x.offers.find((q) => q.kind === 'marry'); x.lineOf(1).pop(); x.players[1].heirs -= 1;
+  assert.equal(x.applyIntent({ team: PLAYER, type: 'respond', from: 1, accept: true, id: ox.id }), false);
+  assert.match(x.diploNote, /no longer of the line|no heir left/); assert.equal(x.weds.length, 0);
+  // at war by the answer: off
+  const w = mk(); w.opinion[1][PLAYER] = 40; dip_deliberate(w, 1);
+  const ow = w.offers.find((q) => q.kind === 'marry'); w.rel[1][PLAYER] = w.rel[PLAYER][1] = 'war';
+  assert.equal(w.applyIntent({ team: PLAYER, type: 'respond', from: 1, accept: true, id: ow.id }), false); assert.match(w.diploNote, /at war/);
+  // the letter survives a save
+  const s = mk(); s.opinion[1][PLAYER] = 40; dip_deliberate(s, 1);
+  const r = new Game({ seed: 1, houses: 4, size: MAP_SIZES.small }); r.restore(s.serialize());
+  assert.ok(r.offers.some((q) => q.kind === 'marry' && q.heir));
+  // kin do not band against kin: judge('coalition') refuses, and the AI's own coalitions leave kin out
+  const c = mk(); c.weds.push({ from: 2, to: 3, heir: { name: 'X', age: 20, trait: 'soldier' }, t: 0 });
+  c.opinion[2][1] = 60;
+  const j = dip_judge(c, 'coalition', 1, 2, { target: 3 });
+  assert.equal(j.ok, false); assert.match(j.why, /kin to/);
+  const ui = readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8');
+  assert.ok(ui.includes("marry: `${uiImg('marks', 'wedding'") && ui.includes("marry: 'Decline'"), 'the letter card has Accept the match and Decline');
+});

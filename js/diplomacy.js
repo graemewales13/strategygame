@@ -10,7 +10,7 @@ export const DIPLO = {
   every: 6,                     // seconds between a leader's deliberations
   opinionEvery: 5,              // seconds between opinion drifts
   letterGap: 25,                // an AI writes to the player at most this often (overall)
-  expire: { treaty: 120, joinwar: 90, tribute: 90, aid: 90 },
+  expire: { treaty: 120, joinwar: 90, tribute: 90, aid: 90, marry: 120 },
   cool: { gift: 45, demand: 150, askwar: 120, askaid: 120, alliance: 90, letter: 240, coalition: 120, marry: MARRY.cool },
   need: { trade: -10, alliance: 30, joinwar: 25, aid: 25, marry: MARRY.need },
   maxLetters: 3,                // unanswered letters waiting on the player
@@ -251,6 +251,7 @@ export function judge(g, kind, from, to, ctx = {}) {
       if (rel === 'war') return no(`${me} is at war with ${N}.`);
       if (coalitionOf(g, to)) return no(`${me} is already sworn to a coalition.`);
       if (g.rel[to][T] === 'alliance') return no(`${nameOf(g, T)} is ${me}'s ally.`);
+      if (wed(g, to, T)) return no(`${me}'s house is kin to ${nameOf(g, T)} by marriage.`);   // T69 slice 2
       if (!g.known[to][T]) return no(`${me} has not even met ${nameOf(g, T)}.`);
       if (g.rel[to][T] !== 'war' && settled(g, to, T)) return no(`${me} has only just made peace with ${nameOf(g, T)}.`);
       if (sT < COALITION.lead * sTo) return no(`${me} does not fear ${nameOf(g, T)} enough.`);
@@ -375,7 +376,7 @@ export function updateCoalitions(g) {
     if (!Q.alive || coalitionAgainst(g, D) || g.time - (g.coalEnd?.[D] ?? -1e9) < COALITION.again) continue;
     const members = g.players.filter((p) => {
       const m = p.team;
-      return p.alive && p.ai && m !== D && g.known[m][D] && g.rel[m][D] !== 'alliance' && !g.truce?.(m, D) && !coalitionOf(g, m)
+      return p.alive && p.ai && m !== D && g.known[m][D] && g.rel[m][D] !== 'alliance' && !wed(g, m, D) && !g.truce?.(m, D) && !coalitionOf(g, m)
         && S[D] >= COALITION.lead * S[m] && (g.rel[m][D] === 'war' || !settled(g, m, D));
     }).map((p) => p.team);
     const hurt = members.filter((m) => wrongOf(g, m, D));
@@ -454,6 +455,7 @@ export function snubbed(g, kind, from, to, ctx = {}) {
     case 'joinwar': shift(g, from, to, g.rel[from][to] === 'alliance' ? -15 : -8, `would not join our war on ${nameOf(g, ctx.target)}`); break;
     case 'tribute': shift(g, from, to, -15 - pr.aggr * 8, 'defied our demand'); g.players[from].defied = g.players[from].defied || {}; g.players[from].defied[to] = g.time; break;
     case 'aid': shift(g, from, to, -3, 'refused help'); break;
+    case 'marry': shift(g, from, to, -MARRY.snub, 'spurned our match'); break;   // T69 slice 2
   }
 }
 
@@ -483,6 +485,12 @@ const LINES = {
     honourable: (a, b, amt) => `I am hard pressed, ${b}. I ask my friend for ${amt} coin and will not forget it.`,
     cunning: (a, b, amt) => `A friend would lend ${amt} coin in a lean season, ${b}. I do not forget who did.`,
   },
+  marry: {   // T69 slice 2: ctx.heir, the rival's own heir offered into the player's line
+    warlike: (a, b, h) => `Our spears have stood near each other long enough, ${b}. Take ${h} of my line into yours, and let our blood stand together too.`,
+    mercantile: (a, b, h) => `A match is the surest contract, ${b}. I offer ${h} of my line in marriage to yours.`,
+    honourable: (a, b, h) => `I would join our houses in honour, ${b}. ${h} of my line is yours in marriage, if you will have the match.`,
+    cunning: (a, b, h) => `Kin do not knife kin, ${b}, or not often. ${h} of my line would wed into yours: what say you?`,
+  },
   peace: {
     warlike: () => 'Enough blood for now. I will take peace, until I am ready again.',
     mercantile: () => 'War is bad for trade. Let us make peace and open the roads.',
@@ -492,7 +500,7 @@ const LINES = {
 };
 export function voice(g, kind, from, to, ctx = {}) {
   const t = pers(g, from).temper, f = LINES[kind]?.[t] || LINES[kind]?.cunning;
-  const body = f ? f(nameOf(g, from), leaderName(g, to).replace(/^.* /, ''), ctx.target != null ? nameOf(g, ctx.target) : ctx.amount) : '';
+  const body = f ? f(nameOf(g, from), leaderName(g, to).replace(/^.* /, ''), ctx.target != null ? nameOf(g, ctx.target) : ctx.heir ?? ctx.amount) : '';
   return `${leaderName(g, from)} of ${nameOf(g, from)}: "${body}"`;
 }
 
@@ -500,7 +508,7 @@ export function voice(g, kind, from, to, ctx = {}) {
 // A letter to the human is an entry in g.offers (it waits for Accept / Decline) and in g.letters (the history shown on the Council screen).
 export function writeLetter(g, from, to, kind, ctx = {}) {
   const text = ctx.text || voice(g, kind, from, to, ctx);
-  const o = { id: g.nextLetter++, from, to, kind: kind === 'peace' || kind === 'alliance' || kind === 'trade' ? 'treaty' : kind, state: ctx.state || (kind === 'peace' || kind === 'alliance' || kind === 'trade' ? kind : undefined), target: ctx.target, amount: ctx.amount, cede: ctx.cede, cedeV: ctx.cedeV, text, t: g.time, expires: g.time + (DIPLO.expire[kind === 'peace' || kind === 'alliance' || kind === 'trade' ? 'treaty' : kind] || 90) };
+  const o = { id: g.nextLetter++, from, to, kind: kind === 'peace' || kind === 'alliance' || kind === 'trade' ? 'treaty' : kind, state: ctx.state || (kind === 'peace' || kind === 'alliance' || kind === 'trade' ? kind : undefined), target: ctx.target, amount: ctx.amount, cede: ctx.cede, cedeV: ctx.cedeV, heir: ctx.heir, text, t: g.time, expires: g.time + (DIPLO.expire[kind === 'peace' || kind === 'alliance' || kind === 'trade' ? 'treaty' : kind] || 90) };
   g.offers.push(o);
   record(g, from, to, o.kind === 'treaty' ? o.state : kind, text, 'open', o.id);
   g.log(PLAYER, text, 'info');
@@ -594,10 +602,10 @@ export function deliberate(g, team) {
       }
       continue;
     }
-    // T69: two friendly rival houses join their lines by marriage (never with the player yet: that letter is slice 2)
-    if (!human && rel !== 'war' && !wed(g, team, b) && o >= DIPLO.need.marry + MARRY.ai && cooled(g, team, b, 'marry') && g.marryWhy(team, b, true) == null) {
-      if (judge(g, 'marry', team, b).ok) g.marry(team, b); else stamp(g, team, b, 'marry');   // (marry stamps it too)
-    }
+    // T69: two friendly rival houses join their lines by marriage; to the player the match comes by letter (slice 2), the rival's own
+    // youngest heir offered into the player's line, Accept or Decline (declined or left to lapse, it is spurned)
+    const match = () => rel !== 'war' && !wed(g, team, b) && o >= DIPLO.need.marry + MARRY.ai && cooled(g, team, b, 'marry') && g.marryWhy(team, b, true) == null;
+    if (!human && match()) { if (judge(g, 'marry', team, b).ok) g.marry(team, b); else stamp(g, team, b, 'marry'); }   // (marry stamps it too)
     // proposals among friends
     if ((rel === 'peace' || rel === 'trade') && cooled(g, team, b, 'alliance') && o >= allianceNeed(g, team, b)) {
       const commonThreat = g.players.some((c) => c.alive && c.team !== team && c.team !== b && g.known[team][c.team] && stance(g, team, c.team).threat >= 0.35 && stance(g, b, c.team).threat >= 0.25);
@@ -619,6 +627,11 @@ export function deliberate(g, team) {
       }
     }
     if (!human) continue;
+    // T69 slice 2: the match by letter comes after an alliance or a call to arms, never in their place (one letter at a time)
+    if (match()) {
+      const line = g.lineOf(team), h = line[line.length - 1];
+      if (h && canWrite() && !g.offers.some((x) => x.from === team && x.to === PLAYER)) { stamp(g, team, b, 'marry'); writeLetter(g, team, b, 'marry', { heir: h.name }); wrote(); continue; }
+    }
     // demands on a weaker neighbour, and the price of defying them
     if (rel !== 'alliance' && rel !== 'war' && g.time > 420 && cooled(g, team, b, 'demand') && myS >= strength(g, b) * 1.8 && (pr.aggr > 0.5 || pr.greed > 0.6) && o <= 20 && canWrite() && !g.offers.some((x) => x.kind === 'tribute' && x.from === team)) {
       const amount = Math.max(40, Math.min(300, Math.round(g.players[b].gold * 0.15 / 10) * 10));

@@ -1051,3 +1051,11 @@ Causes and fixes:
 - **Left for slice 2**: a rival offering the player a match by letter (Accept / Decline), a claim when a kin house's line ends, and coalitions (T62) favouring kin.
 - **Tests**: `royal marriages (T69)` in `test/rules.test.js`.
 
+## T-198 - While a rival's match letter waited, the Council still let you give away your own heir to that house (2026-12-30)
+- **What**: with T69 slice 2 a rival can offer its own heir into your line by letter, which costs your line nothing. The *Wed <heir> to their line* button on that house's card stayed live meanwhile, so a player could spend an heir of his own for the same kinship the waiting letter offered for free (and the letter then lapsed as "already joined"). `marryWhy` now refuses while such an offer waits, saying to answer the letter.
+- **Tests**: `royal marriages, slice 2 (T69)` in `test/rules.test.js`.
+
+## T-199 - T69, royal marriages, slice 2: a rival offers the player a match by letter (2026-12-30)
+- **What**: `deliberate` in `js/diplomacy.js`: a rival not at war with the player, not kin already, with goodwill of `MARRY.need + MARRY.ai` (25), the ask cooled and an heir to spare (`marryWhy(team, PLAYER, true)`) writes a `marry` letter (its own youngest heir named, `o.heir`; expires in 120 s), after any alliance or call to arms it would write, never in their place. `respondOffer` in `js/game.js`: accepted, `matchLapsed` checks the house is alive, not at war, not already kin, and the named heir still of its line, then `wedLines(from, PLAYER, k)` (the wedding shared with `marry()`): the rival's line loses the heir, the player's is untouched. Declined or lapsed: `snubbed('marry')`, -`MARRY.snub` (5) 'spurned our match'. The letter card reads *A match*, with *Accept the match* (wedding mark, 💍 until painted) and *Decline*; the voice lines per temper are in `LINES.marry`. Coalitions favour kin: `judge('coalition')` refuses a coalition against kin, and `updateCoalitions` leaves kin out of the AI's own.
+- **Tests**: `royal marriages, slice 2 (T69)` in `test/rules.test.js` (letter written once, accept, decline, lapse, heir gone, war by the answer, saved, coalition refusal).
+

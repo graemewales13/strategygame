@@ -9,5 +9,5 @@ export function openLetter(letters, chosen) {
 // a letter's kind in one word, for its card's head and its one-line row
 export function letterKind(o) {
   const kind = o.kind || 'treaty';
-  return { treaty: o.state === 'alliance' ? 'Alliance' : o.state === 'trade' ? 'Trade treaty' : 'Peace', joinwar: 'Call to arms', tribute: 'Demand', aid: 'Plea for aid' }[kind] || 'Letter';
+  return { treaty: o.state === 'alliance' ? 'Alliance' : o.state === 'trade' ? 'Trade treaty' : 'Peace', joinwar: 'Call to arms', tribute: 'Demand', aid: 'Plea for aid', marry: 'A match' }[kind] || 'Letter';
 }

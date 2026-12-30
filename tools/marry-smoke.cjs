@@ -1,6 +1,7 @@
 // Royal marriages click-through (T69): serve the repo on :8123, then `node tools/marry-smoke.cjs [shot.png]`. At 1366x768 starts a Skirmish,
 // meets a rival, warms him, opens the Council and clicks the real *Wed <heir> to their line* button on his card: the heir leaves the line,
-// the houses are kin and the card says so. Then a second match is shut: the line keeps its last heir. Nothing may throw.
+// the houses are kin and the card says so. Then a second match is shut: the line keeps its last heir. Then a rival's match by letter
+// (slice 2) is accepted with the letter card's own button. Nothing may throw. `[shot.png] [shot2.png]`.
 const { chromium } = require('playwright');
 (async () => {
   const b = await chromium.launch(); const p = await b.newPage({ viewport: { width: 1366, height: 768 } });
@@ -31,6 +32,23 @@ const { chromium } = require('playwright');
     await p.waitForTimeout(800);
     const shut = await p.evaluate((u) => { const bt = document.querySelector(`#council .hcard button[data-act="marry"][data-team="${u}"]`); return !!bt && bt.disabled && /last heir/.test(decodeURIComponent(bt.dataset.tip || '')); }, u);
     ok.push(['the last heir is kept: a second match is shut, saying why', shut, '']);
+  }
+  // T69 slice 2: a rival's match by letter; the letter card's real Accept button weds its heir into your line, yours untouched
+  const v = await p.evaluate(() => {
+    const { game: g, ui } = window.__seven; if (ui.councilOpen) ui.toggleCouncil(); const v = g.players.findIndex((q, i) => i > 0 && q.alive && q.ai && !g.weds.some((w) => w.from === i || w.to === i) && g.lineOf(i).length > 1);
+    if (v < 0) return -1; g.known[0][v] = g.known[v][0] = true; g.rel[0][v] = g.rel[v][0] = 'peace';
+    const h = g.lineOf(v)[g.lineOf(v).length - 1].name; window.__mine = g.lineOf(0).map((x) => x.name);
+    g.offers.push({ id: g.nextLetter++, from: v, to: 0, kind: 'marry', heir: h, text: `A ruler: "${h} of my line would wed into yours."`, t: g.time, expires: g.time + 120 });
+    return v;
+  });
+  if (v >= 0) {
+    await p.waitForTimeout(900);
+    if (process.argv[3]) await p.screenshot({ path: process.argv[3] });   // (the letter card, before it is answered)
+    const card = await p.evaluate((v) => { const bt = document.querySelector(`#offers button[data-act="respond"][data-accept="1"][data-team="${v}"]`); if (!bt) return 'none'; const head = bt.closest('.offer')?.textContent || ''; bt.click(); return /A match/.test(head) && /Accept the match/.test(bt.textContent) ? 'clicked' : 'wrong: ' + head; }, v);
+    ok.push(['a rival\'s match letter stands with Accept the match, clicked', card === 'clicked', card]);
+    await p.waitForTimeout(800);
+    const r2 = await p.evaluate((v) => { const { game: g } = window.__seven; return { kin: g.weds.some((w) => w.from === v && w.to === 0), same: JSON.stringify(g.lineOf(0).map((x) => x.name)) === JSON.stringify(window.__mine), left: g.offers.some((o) => o.kind === 'marry') }; }, v);
+    ok.push(['accepted: their heir weds into your line, yours untouched, the letter gone', r2.kin && r2.same && !r2.left, JSON.stringify(r2)]);
   }
   ok.push(['nothing threw', !errs.length, errs.join(' | ')]);
   let bad = 0; for (const [n, v, d] of ok) { console.log(v ? '  ok  ' : '  FAIL', n, v ? '' : d); if (!v) bad++; }

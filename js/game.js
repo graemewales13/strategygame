@@ -3809,6 +3809,12 @@ export class Game {
       if (cede >= 0) this.cedeVillage(cede, cede === o.from ? o.to : o.from, o.cedeV);
       settle('accepted'); return true;
     }
+    if (kind === 'marry') {   // T69 slice 2: a rival offered an heir of its own line into yours
+      const k = o.heir != null ? this.lineOf(from).findIndex((h) => h.name === o.heir) : -1;
+      const why = this.matchLapsed(from, team) || (o.heir != null && k < 0 ? `${o.heir} is no longer of the line of ${N}: the match is off.` : null);
+      if (why) { settle('lapsed'); return this.deny(team, why); }
+      settle('accepted'); return this.wedLines(from, team, k);
+    }
     if (kind === 'tribute' || kind === 'aid') {
       if (this.players[team].gold < o.amount) { this.offers.splice(i, 0, o); return this.deny(team, `You do not have ${o.amount} coin.`); }
       dip.exec(this, kind, from, team, o); settle('accepted');
@@ -3847,7 +3853,7 @@ export class Game {
       if (o.expires == null) o.expires = this.time + dip.DIPLO.expire.treaty;
       if (this.time < o.expires) continue;
       this.offers.splice(i, 1); dip.settleLetter(this, o.id, 'ignored');
-      if ((o.kind === 'tribute' || o.kind === 'joinwar' || o.kind === 'aid') && this.players[o.to]) dip.snubbed(this, o.kind, o.from, o.to, o);
+      if ((o.kind === 'tribute' || o.kind === 'joinwar' || o.kind === 'aid' || o.kind === 'marry') && this.players[o.to]) dip.snubbed(this, o.kind, o.from, o.to, o);
     }
   }
   // how hard each house leans on the independent and rival villages around it, and how many villages lean its way (cached: it walks every village)
@@ -4612,6 +4618,7 @@ export class Game {
     if (this.rel[a][b] === 'war') return 'End the war first.';
     if (dip.wed(this, a, b)) return 'Your houses are already joined by marriage.';
     if (this.truce?.(a, b)) return 'Not while the lessons last.';
+    if (this.offers.some((o) => o.kind === 'marry' && o.from === b && o.to === a)) return `${HOUSES[b].short} has offered you a match: answer their letter (it costs your line nothing).`;   // T-198
     const line = this.lineOf(a);
     if (line.length <= MARRY.keep) return line.length ? `${shortName(line[0].name)} is the last heir of the line: he must stay to carry it on.` : 'There is no heir left to give: the king is the last of his line.';
     if (!dip.cooled(this, a, b, 'marry')) return `${HOUSES[b].short} has heard a match from you lately.`;
@@ -4624,6 +4631,20 @@ export class Game {
     dip.stamp(this, a, b, 'marry');
     const j = dip.judge(this, 'marry', a, b), who = `${dip.leaderName(this, b)} of ${HOUSES[b].short}`;
     if (!j.ok) { this.opinionShift(b, a, -2); dip.record(this, b, a, 'marry', `${who} refuses the match: ${j.why}`, 'declined'); return this.deny(a, j.why); }
+    return this.wedLines(a, b, k);
+  }
+  // T69 slice 2: why a match house a offered by letter (its own heir into b's line) can no longer be made when b accepts, or null
+  matchLapsed(a, b) {
+    if (!this.alive(a) || !this.alive(b)) return 'That house is no more.';
+    if (this.rel[a][b] === 'war') return 'You are at war now: the match is off.';
+    if (dip.wed(this, a, b)) return 'Your houses are already joined by marriage.';
+    if (this.lineOf(a).length <= MARRY.keep) return `${HOUSES[a].short} has no heir left to give: the match is off.`;
+    return null;
+  }
+  // the wedding itself (a gives heir k of its line to b's), once both have said yes
+  wedLines(a, b, k = -1) {
+    const line = this.lineOf(a); if (k < 0 || k >= line.length) k = line.length - 1;
+    const who = `${dip.leaderName(this, b)} of ${HOUSES[b].short}`;
     const [h] = line.splice(k, 1), p = this.players[a];
     p.heirs = Math.max(0, (p.heirs ?? KING.heirs) - 1);
     this.weds.push({ from: a, to: b, heir: { name: h.name, age: h.age, trait: h.trait }, t: this.time });
@@ -4632,7 +4653,7 @@ export class Game {
     const text = `${h.name} of ${HOUSES[a].short} weds into the line of ${HOUSES[b].short}: the two houses are kin.`;
     dip.record(this, a, b, 'marry', text, a === PLAYER || b === PLAYER ? 'accepted' : 'note');
     if (a === PLAYER) this.log(PLAYER, `${who} accepts: ${h.name} weds into his line. Your houses are kin (+${MARRY.lift} goodwill each way, an alliance easier); your line has ${p.heirs} heir${p.heirs === 1 ? '' : 's'} now.`, 'good');
-    else if (b === PLAYER) this.log(PLAYER, text, 'good');
+    else if (b === PLAYER) this.log(PLAYER, `${text} ${h.name} leaves the line of ${HOUSES[a].short}; yours is untouched (+${MARRY.lift} goodwill each way, an alliance easier).`, 'good');
     else if (this.known[PLAYER]?.[a] || this.known[PLAYER]?.[b]) this.log(-1, text, 'info');
     return true;
   }
