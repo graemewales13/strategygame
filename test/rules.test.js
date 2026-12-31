@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { HOUSES, MAP_W, MAP_SIZES } from '../js/config.js';
 import { Game } from '../js/game.js';
-import { makeCamps as aiMakeCamps, reachForWork, breakSiege, guardShrines, comeUnbidden, fetchRelics } from '../js/ai.js';
+import { makeCamps as aiMakeCamps, reachForWork, breakSiege, guardShrines, comeUnbidden, fetchRelics, clearOutlaws as aiClearOutlaws } from '../js/ai.js';
+import { outlawTip, outlawWords, outlawRule } from '../js/outlaws.js';
 import { shrineRows, shrineWords, shrineTip, relicRows, relicWords, relicTip, relicLine, relicRule } from '../js/shrines.js';
 import { treasury, huntGoal, updateAI, findSpot, townBell, patrolBounds, exploreAbroad, holdFeast, feedVillages, answerNeeds, regroup, warCry as aiWarCry, noteFoes, answerMix } from '../js/ai.js';
 import { Renderer } from '../js/render.js';
@@ -640,10 +641,10 @@ test('gaps: a rival house shows the doctrine its people play by', () => {
 test('placement: a small building cannot sit flush against a big one, nor any building against a village', () => {
   const g = mk(); const h = g.seatOf(PLAYER); Object.assign(g.players[PLAYER], { food: 9999, wood: 9999, gold: 9999, stone: 999 }); g.fogOn = false;
   const keep = g.addBuilding('keep', PLAYER, h.tx + 10, h.ty - 12, true); g.recomputeWalk();
-  assert.equal(g.canPlace(PLAYER, 'cottage', keep.tx + keep.size, keep.ty + 1).ok, false, 'flush against the keep\'s east side');
-  assert.equal(g.canPlace(PLAYER, 'cottage', keep.tx + 1, keep.ty + keep.size).ok, false, 'flush against its south side');
+  assert.equal(g.canPlace(PLAYER, 'market', keep.tx + keep.size, keep.ty + 1).ok, false, 'flush against the keep\'s east side');
+  assert.equal(g.canPlace(PLAYER, 'market', keep.tx + 1, keep.ty + keep.size).ok, false, 'flush against its south side');
   const v = g.villages.find((x) => x.owner < 0);
-  const r = g.canPlace(PLAYER, 'cottage', v.tx + v.size, v.ty);
+  const r = g.canPlace(PLAYER, 'market', v.tx + v.size, v.ty);
   assert.equal(r.ok, false); 
 });
 
@@ -3351,7 +3352,7 @@ test('the README counts the tips (T-158): the Layout line gives their number and
   const words = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];
   assert.ok(md.includes(`tips on first sight: ${words[TIPS.length]} tips`), `README Layout says ${words[TIPS.length]} tips`);
   const line = md.split('\n').find((l) => l.startsWith('**Tips on first sight.**')) || '';
-  for (const [id, w] of Object.entries({ need: 'asking', hoard: 'overflowing', winter: 'winter' })) assert.ok(line.includes(w), `the first-sight list names the ${id} tip`);
+  for (const [id, w] of Object.entries({ need: 'asking', hoard: 'overflowing', winter: 'winter', outlaws: 'outlaw camp' })) assert.ok(line.includes(w), `the first-sight list names the ${id} tip`);
 });
 test('the tavern says what it does (T-151): its text names the wanderers and companies, and the roster title reads TAVERN_REFRESH', () => {
   assert.match(BUILDINGS.tavern.info, /wanderers and mercenary companies/);
@@ -3999,7 +4000,7 @@ test('sacred sites (T82): placed from the map alone between the houses, clear of
   assert.equal(new Game({ seed: 5, houses: 3, ai: false, size: 160, tutorial: true }).shrines.length, 0, 'none in the tutorial');
   const g = new Game({ seed: 5, houses: 3, ai: false, size: 160 }), s = g.shrines[0], p = g.players[PLAYER];
   // nothing may be raised on or flush against it
-  const nearT = g.canPlace(PLAYER, 'cottage', s.tx + s.size, s.ty);
+  const nearT = g.canPlace(PLAYER, 'market', s.tx + s.size, s.ty);
   assert.ok(!nearT.ok);
   // taken by one house alone in S.take seconds; serfs do not count
   const serf = g.addUnit('serf', PLAYER, s.x, s.y + s.size); for (let i = 0; i < 60; i++) g.updateShrines(0.5);
@@ -4420,4 +4421,77 @@ test('royal marriages, slice 2 (T69): a rival offers the player a match by lette
   assert.equal(j.ok, false); assert.match(j.why, /kin to/);
   const ui = readFileSync(new URL('../js/ui.js', import.meta.url), 'utf8');
   assert.ok(ui.includes("marry: `${uiImg('marks', 'wedding'") && ui.includes("marry: 'Decline'"), 'the letter card has Accept the match and Decline');
+});
+
+test('outlaw camps (T84): placed from the map alone, far from the homes; the band fights men at its fire and raids the unguarded near it; broken for a purse, the hoard and warmer villages; comes back to empty ground; saved; rivals clear the near ones', () => {
+  const O = CONFIG.OUTLAW;
+  for (const size of [160, 320, 400]) {
+    const g = new Game({ seed: 5, houses: 4, ai: false, size }), want = Object.entries(O.count).find(([w]) => size <= +w)[1];
+    assert.equal(g.outlaws.length, want, `${want} camps on a ${size} board`);
+    assert.deepEqual(new Game({ seed: 5, houses: 4, ai: false, size }).outlaws, g.outlaws, 'the same seed, the same camps');
+    for (const o of g.outlaws) {
+      assert.equal(g.walk[Math.floor(o.y) * g.W + Math.floor(o.x)], 1, 'on ground a man can stand on');
+      for (let t = 0; t < 4; t++) { const st = g.seatOf(t); assert.ok(Math.hypot(st.x - o.x, st.y - o.y) >= size * O.start - 3, 'far from every home'); }
+      assert.ok(o.men >= O.min && o.men <= O.max && o.men === o.max && o.hp === o.max * O.hp);
+      assert.ok(g.villages.every((v) => Math.hypot(v.x - o.x, v.y - o.y) > 5), 'clear of villages');
+    }
+    for (const a of g.outlaws) for (const b of g.outlaws) if (a !== b) assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= size * O.gap - 2);
+  }
+  assert.equal(new Game({ seed: 5, houses: 3, ai: false, size: 160, tutorial: true }).outlaws.length, 0, 'none in the tutorial');
+  const g = new Game({ seed: 5, houses: 3, ai: false, size: 160, fog: false }), o = g.outlaws[0], p = g.players[PLAYER];
+  // nothing may be built beside a live camp
+  { const r = g.canPlace(PLAYER, 'market', Math.floor(o.x) - 1, Math.floor(o.y) - 1); assert.equal(r.ok, false); assert.match(r.reason, /Outlaws camp here/); }
+  // a lone serf at the fire is struck; four footmen break the band
+  const serf = g.addUnit('serf', PLAYER, o.x + 1, o.y); const s0 = serf.hp; g.updateOutlaws(1);
+  assert.equal(serf.hp, s0, 'a serf at the fire is not cut down between raids'); o.raidT = g.time; g.updateOutlaws(1);
+  assert.equal(serf.hp, s0 - O.hurt, 'he is robbed at the raid'); serf.hp = 0; g.cleanup();
+  const men = [0, 1, 2, 3].map((i) => g.addUnit('footman', PLAYER, o.x + 1.5, o.y - 1.5 + i));
+  const gold0 = p.gold, band = o.men; o.loot = 30;
+  let steps = 0; while (o.men > 0 && steps++ < 60) g.updateOutlaws(1);
+  assert.equal(o.men, 0, 'broken'); assert.ok(steps < 40, `in ${steps} s`);
+  assert.ok(men.some((u) => u.hp < u.maxHp), 'the band struck back');
+  assert.ok(Math.abs(p.gold - gold0 - (O.purse + 30)) < 1e-6, 'the purse and the hoard');
+  assert.ok(g.events.some((e) => /have broken the outlaws of/.test(e.text)));
+  assert.ok(o.back > g.time, 'empty for a while'); assert.ok(band >= O.min);
+  assert.ok(g.canPlace(PLAYER, 'market', Math.floor(o.x) - 1, Math.floor(o.y) - 1).reason !== undefined ? !/Outlaws/.test(g.canPlace(PLAYER, 'market', Math.floor(o.x) - 1, Math.floor(o.y) - 1).reason || '') : true, 'an empty camp may be built over');
+  { const t0 = g.time; g.time = Math.max(60, t0); assert.equal(dueTip(g, new Set(TIP_IDS.filter((x) => x !== 'outlaws')), tipMemory())?.id, 'outlaws', 'a live camp in sight brings the outlaws tip'); g.time = t0; }
+  assert.match(outlawWords(g, o).band, /broken/); assert.match(outlawTip(g, o), /Outlaw camp/); assert.match(outlawRule(), /strikes hardest/);
+  // it comes back only to empty ground
+  g.time = o.back + 1; g.updateOutlaws(1); assert.equal(o.men, 0, 'men still stand near: no band yet');
+  for (const u of men) u.hp = 0; g.cleanup(); g.updateOutlaws(1);
+  assert.equal(o.men, o.max, 'a new band on empty ground'); assert.ok(g.events.some((e) => /Outlaws have come back/.test(e.text)));
+  // a raid: an unguarded camel near the camp loses coin; a guarded one is left alone
+  const o2 = g.outlaws[1], camel = g.addUnit('camel', PLAYER, o2.x + O.r + 2, o2.y); p.gold = 500;
+  for (const v of g.villages) if (Math.hypot(v.x - o2.x, v.y - o2.y) < Math.hypot(camel.x - o2.x, camel.y - o2.y) + 0.5) v.stores.food = 0;   // (nothing nearer to rob)
+  const guard = g.addUnit('footman', PLAYER, camel.x + 1, camel.y); o2.raidT = g.time; o2.loot = 0; g.updateOutlaws(1);
+  assert.equal(p.gold, 500, 'a guarded camel is not robbed'); guard.hp = 0; g.cleanup();
+  o2.raidT = g.time; o2.loot = 0; const c0 = camel.hp; g.updateOutlaws(1);
+  assert.equal(p.gold, 500 - O.steal, 'an unguarded camel is robbed'); assert.ok(camel.hp < c0); assert.equal(o2.loot, O.steal);
+  assert.ok(g.events.some((e) => /Outlaws from .* fell on your camel and took 18 coin/.test(e.text)));
+  // a raided village of the player loses grain and loyalty; breaking the band warms it again
+  camel.hp = 0; g.cleanup();
+  const v = g.villages.find((x) => x.owner === PLAYER); const vx = v.x, vy = v.y; v.x = o2.x + O.r + 3; v.y = o2.y; v.stores.food = 100; v.loyalty = 50;
+  o2.raidT = g.time; g.updateOutlaws(1);
+  assert.equal(v.stores.food, 100 - O.grain); assert.equal(v.loyalty, 50 - O.sour); assert.ok(o2.troubled.includes(v.id));
+  const army = [0, 1, 2, 3, 4].map((i) => g.addUnit('footman', PLAYER, o2.x + 1, o2.y - 2 + i));
+  for (let i = 0; i < 60 && o2.men > 0; i++) g.updateOutlaws(1);
+  assert.equal(o2.men, 0); assert.equal(v.loyalty, 50 - O.sour + O.loyal, 'a troubled village warms to the house that broke the band');
+  v.x = vx; v.y = vy; for (const u of army) u.hp = 0; g.cleanup();
+  // saved and restored
+  const g2 = new Game({ seed: 5, houses: 3, ai: false, size: 160 }).restore(JSON.parse(JSON.stringify(g.serialize())));
+  assert.deepEqual(g2.outlaws, g.outlaws);
+  { const d = JSON.parse(JSON.stringify(g.serialize())); delete d.outlaws; assert.equal(new Game({ seed: 5, houses: 3, ai: false, size: 160 }).restore(d).outlaws.length, 0, 'an older save keeps none'); }
+  // a rival with idle fighters to spare sends enough to the nearest camp it has seen, once a camp each OUTLAW.ai.again s
+  const h = new Game({ seed: 5, houses: 3, ai: false, size: 160, fog: false }), near = (t) => h.outlaws.slice().sort((a, b) => Math.hypot(a.x - h.seatOf(t).x, a.y - h.seatOf(t).y) - Math.hypot(b.x - h.seatOf(t).x, b.y - h.seatOf(t).y))[0];
+  const R = [1, 2].find((t) => Math.hypot(near(t).x - h.seatOf(t).x, near(t).y - h.seatOf(t).y) <= Math.max(O.ai.near, h.W * O.ai.reach)), seat = h.seatOf(R), c = near(R);
+  assert.ok(R != null, 'a rival with a camp within reach on this seed');
+  const rp = h.players[R]; h.time = O.ai.after;
+  assert.equal(aiClearOutlaws(h, R, rp, seat, h.time), false, 'no fighters: nobody sent');
+  const idle = Array.from({ length: 8 }, (_, i) => h.addUnit('footman', R, seat.x + 2 + (i % 4), seat.y + 4 + Math.floor(i / 4)));
+  rp.outlawLook = 0; assert.ok(aiClearOutlaws(h, R, rp, seat, h.time), 'sent');
+  const sent = idle.filter((u) => u.task.type === 'amove'); assert.ok(sent.length >= 3 && sent.length <= 6, `${sent.length} sent`);
+  assert.ok(sent.reduce((a, u) => a + u.hp * h.blowRate(u), 0) >= c.men * O.hp * O.dmg * O.ai.odds, 'strong enough');
+  rp.outlawLook = 0; for (const u of sent) u.task = { type: 'idle' };
+  const sentAt = rp.outlawGo[c.id]; aiClearOutlaws(h, R, rp, seat, h.time + 1);
+  assert.equal(rp.outlawGo[c.id], sentAt, 'not to the same camp again so soon');
 });

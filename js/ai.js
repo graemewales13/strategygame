@@ -4,7 +4,7 @@
 
 import { deliberate, DIPLO, stance, pressWar, STANCE, coalitionOf, leaderName, record } from './diplomacy.js';
 import { curveAt, blendPlan, lerp, clamp } from './learn.js';
-import { BUILDINGS, ROUTE, UNITS, NODE_RES, PLAYER, MATS, MINE_MAX_WORKERS, KING, WAGE_FREE, ALL_GOODS, RES_VALUE, CAPTAIN, FOUND, DOCTRINE, HOUSES, GEAR, GEAR_KEYS, GUARD, GARRISON, SPY_COVER, SIEGE, SIEGE_STORE, BELL, PATROL, EXPLORE, FEAST, FEED, NEED, WORKS, SIGNAL, COUNTER, COUNTER_AI, UNIT_CLASS, DEFEND_R, WARCRY, COALITION, HEIR, MERC, CAMP, RELIEF, SHRINE, RELIC } from './config.js';
+import { BUILDINGS, ROUTE, UNITS, NODE_RES, PLAYER, MATS, MINE_MAX_WORKERS, KING, WAGE_FREE, ALL_GOODS, RES_VALUE, CAPTAIN, FOUND, DOCTRINE, HOUSES, GEAR, GEAR_KEYS, GUARD, GARRISON, SPY_COVER, SIEGE, SIEGE_STORE, BELL, PATROL, EXPLORE, FEAST, FEED, NEED, WORKS, SIGNAL, COUNTER, COUNTER_AI, UNIT_CLASS, DEFEND_R, WARCRY, COALITION, HEIR, MERC, CAMP, RELIEF, SHRINE, RELIC, OUTLAW } from './config.js';
 
 const WAR_AFTER_DEFAULT = 600;   // seconds of peace before any house marches on another: time to build an economy and an army first
 const PLAN = [
@@ -300,6 +300,7 @@ function think(game, team, p) {
   comeUnbidden(game, team, p, seat, t);
   guardShrines(game, team, p, seat, t);
   fetchRelics(game, team, p, seat, t);
+  clearOutlaws(game, team, p, seat, t);
   feedVillages(game, team, p, t);
   answerNeeds(game, team, p, t);
   courtVillages(game, team, p, seat, army, need, t);
@@ -341,7 +342,7 @@ function think(game, team, p) {
     regroup(game, team, p, seat, army, t);
   } else {
     // return stragglers home; at peace the home guard stands defensive, so a raider cannot draw it far from the seat
-    for (const u of army) if (u.task.type === 'idle' && Math.hypot(u.x - seat.x, u.y - seat.y) > 12) game.cmdMove([u], seat.x + (game.roll() - 0.5) * 4, seat.y + 4);
+    for (const u of army) if (u.task.type === 'idle' && Math.hypot(u.x - seat.x, u.y - seat.y) > 12 && !game.outlawAt?.(u.x, u.y, 1)) game.cmdMove([u], seat.x + (game.roll() - 0.5) * 4, seat.y + 4);
     const guard = army.filter((u) => u.stance !== 'defensive' && u.task.type === 'idle' && Math.hypot(u.x - seat.x, u.y - seat.y) <= 12);
     if (guard.length) game.setStance(guard, 'defensive');
     patrolBounds(game, team, p, seat, army, t);
@@ -947,6 +948,27 @@ export function guardShrines(game, team, p, seat, t) {
   const go = idle.slice(0, A.guard);
   (p.shrineGo ||= {})[s.id] = t;
   game.setStance(go, 'aggressive'); game.cmdAttackMove(go, s.x, s.y + SHRINE.size);
+}
+
+// T84: a rival clears an outlaw camp: from OUTLAW.ai.after s, every OUTLAW.ai.look s, the nearest live camp its eyes have seen within
+// OUTLAW.ai.reach x board (at least OUTLAW.ai.near tiles) of its seat, once a camp each OUTLAW.ai.again s, when its idle fighters (nearest first, never the king or an engine) are
+// OUTLAW.ai.odds x the band's strength (each outlaw's health x blow) with OUTLAW.ai.spare kept besides; they attack-move to the fire.
+export function clearOutlaws(game, team, p, seat, t) {
+  const A = OUTLAW.ai;
+  if (!game.outlaws?.length || t < A.after || t < (p.outlawLook || 0)) return false;
+  p.outlawLook = t + A.look;
+  const want = game.outlaws.filter((o) => o.men > 0 && game.wasSeen(team, o.x, o.y) && Math.hypot(o.x - seat.x, o.y - seat.y) <= Math.max(A.near, game.W * A.reach) && (p.outlawGo?.[o.id] ?? -1e9) <= t - A.again)
+    .sort((a, b) => Math.hypot(a.x - seat.x, a.y - seat.y) - Math.hypot(b.x - seat.x, b.y - seat.y) || a.id - b.id);
+  const o = want[0]; if (!o) return false;
+  const idle = game.units.filter((u) => u.team === team && u.hp > 0 && !u.inside && u.kind !== 'king' && game.blowRate(u) > 0 && game.fighter(u) && u.task.type === 'idle' && u.reliefIn == null)
+    .sort((a, b) => Math.hypot(a.x - o.x, a.y - o.y) - Math.hypot(b.x - o.x, b.y - o.y) || a.id - b.id);
+  const band = o.men * OUTLAW.hp * OUTLAW.dmg, go = [];
+  let str = 0;
+  for (const u of idle) { if (str >= band * A.odds) break; go.push(u); str += u.hp * game.blowRate(u); }
+  if (str < band * A.odds || idle.length - go.length < A.spare) return false;
+  (p.outlawGo ||= {})[o.id] = t;
+  game.setStance(go, 'aggressive');
+  return game.cmdAttackMove(go, o.x, o.y);
 }
 
 // T96: a rival fetches a relic: the nearest one lying free that its eyes have seen within RELIC.ai.reach of its seat, once a relic each

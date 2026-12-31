@@ -1,9 +1,9 @@
 // Auld World - tips on first sight (T58). The first time the player meets a rule that can cost him the match (a rival's demand, a war,
 // a foe's army seen, a mine nobody digs, a hungry or wavering village, a village that asks, a village lost, an army that fled, his king fallen, his seat lost, empty coffers, a
-// full house, a hoard with nothing to spend it on) a short card says what it means and what to do. Each tip shows once, remembered in the browser, and never during the
+// full house, a hoard with nothing to spend it on, winter coming, an outlaw camp found) a short card says what it means and what to do. Each tip shows once, remembered in the browser, and never during the
 // tutorial's lessons (they teach the same things in order). Pure functions of the game state and a small per-match memory, so they test
 // headless; the UI only decides when a card may show and keeps the list of tips already seen. Nothing here touches the simulation.
-import { PLAYER, KING, DEFEND_R, MINE_JOBS, RETREAT, BUILDINGS, MARKET_RADIUS, CLASS_WORD, answerTo, NEED, FEAST, WORKS, MERC, SEASON } from './config.js';
+import { PLAYER, KING, DEFEND_R, MINE_JOBS, RETREAT, BUILDINGS, MARKET_RADIUS, CLASS_WORD, answerTo, NEED, FEAST, WORKS, MERC, SEASON, OUTLAW } from './config.js';
 
 export const TIP_STORE = 'auld-world.tips';
 export const TIP_GAP = 25;        // seconds of game time between two tips, so a bad minute is not a wall of cards
@@ -60,6 +60,9 @@ export const TIPS = [
   { id: 'winter', title: 'Winter is coming',
     text: `The year turns every ${SEASON.len} seconds a season. In winter farms lie still and every soul of your house eats ${SEASON.winter.eat} grain a second from the stockpile (your climate makes it harder or softer); autumn's harvest yields most, so lay grain by. A bare stockpile in winter slows your serfs and costs your villages loyalty until spring, and soldiers camped more than ${SEASON.field.r} tiles from your lands wear down in the cold unless they make camp. The season and what winter will eat are in the strip beside the clock.`,
     when: (g) => g.seasonOn() && g.seasonKey() === 'autumn' },
+  { id: 'outlaws', title: 'Outlaws in the wild',
+    text: `Your eyes have found an outlaw camp. Its band fights any soldier who comes within ${OUTLAW.r} tiles of the fire and every ${OUTLAW.raid} s robs the nearest camel, serf, mine or village within ${OUTLAW.leash} tiles that has no soldier of yours near. Send four or five soldiers (select them, right-click the camp): break the band and you take ${OUTLAW.purse} coin and everything it stole, and the villages it troubled think the better of you. Rival houses clear the camps near them too.`,
+    when: (g) => g.time >= 60 && (g.outlaws || []).some((o) => o.men > 0 && g.canSee(PLAYER, o.x, o.y)) },   // (not in the opening minute: on the small board a camp can stand in sight of home)
 ];
 export const TIP_IDS = TIPS.map((t) => t.id);
 

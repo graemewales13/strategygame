@@ -9,7 +9,7 @@ import {
   INFLUENCE, LOYALTY_RATE, FREE_RATE, TOWN_RANGE, VILLAGE_SIZE, SUBMIT_LOYALTY, SPY_RATE, SPY_CATCH, SPY_INTEL, SPY_WATCH, RETREAT, SPY_COVER, REPAIR, DIFFICULTY, HANDICAP, LEVEL_KEYS, WAR_MIN,
   VILLAGE_KINDS, DEMOLISH, RANKS, RANK_BONUS, XP, KING, TEMPERS, SALLY, STANCES, STANCE, FORMATIONS, FORMATION, DEFEND_R, BUILD_GAP, RELATIONS, DEFAULT_RELATION, RES, MATS, ALL_GOODS, MINE_RATE, MINE_MAX_WORKERS, MINE_JOBS, SMELT, ARMS_STEEL, SCI_SILVER, SCIENCE, WARE_JOY, GOOD_LABEL,
   counterOf, UNIT_CLASS, ARMY_SEEN, NOT_ARMY, MINEABLE, CAMEL_CAP, ROUTE_STOPS, ROUTE, WAREHOUSE_CAP, WAREHOUSE_KEEP, WAREHOUSE_GOODS, MARKET_RADIUS, DISTRICT, LINKS, SHELF_CAP, SHELF_RESERVE, SPY_FEE, PROCESSED,
-  FOUND, COALITION, HOME_POP, INFLUENCE_HOME, DRAFT, SACK, GARRISON, VILLAGE_GARRISON, BUILDERS, DRILL, LEVY, TAVERN_ROSTER, TAVERN_REFRESH, WAYPOINTS, WANDERER_NAMES, TRAITS, ASK_DELAY, NEED, LEARNING, TECH, TECH_KEYS, TUTOR_FOE, MEDICINE, FORGE_RESERVE, GEAR, GEAR_KEYS, REFIT, CRAFT_QUEUE, FARLANDS, FARLAND_CHANCE, PERK, DEEDS, CAPTAIN, packWords, SIEGE, SIEGE_STORE, SITE_FRAGILE, BELL, KEEP_ARROWS, EXPLORE, TRAIN, unitPlural, FEAST, FEED, SIGNAL, WARCRY, routWords, BATTLE, BATTLE_CLASS, AFTERMATH, WAR_BOOK, CEDE, HEIR, HEIR_TRAITS, WORKS, MERC, CAMP, RELIEF, SHRINE, RELIC, MARRY } from './config.js';
+  FOUND, COALITION, HOME_POP, INFLUENCE_HOME, DRAFT, SACK, GARRISON, VILLAGE_GARRISON, BUILDERS, DRILL, LEVY, TAVERN_ROSTER, TAVERN_REFRESH, WAYPOINTS, WANDERER_NAMES, TRAITS, ASK_DELAY, NEED, LEARNING, TECH, TECH_KEYS, TUTOR_FOE, MEDICINE, FORGE_RESERVE, GEAR, GEAR_KEYS, REFIT, CRAFT_QUEUE, FARLANDS, FARLAND_CHANCE, PERK, DEEDS, CAPTAIN, packWords, SIEGE, SIEGE_STORE, SITE_FRAGILE, BELL, KEEP_ARROWS, EXPLORE, TRAIN, unitPlural, FEAST, FEED, SIGNAL, WARCRY, routWords, BATTLE, BATTLE_CLASS, AFTERMATH, WAR_BOOK, CEDE, HEIR, HEIR_TRAITS, WORKS, MERC, CAMP, RELIEF, SHRINE, RELIC, MARRY, OUTLAW } from './config.js';
 import { createMap } from './map.js';
 import { isDay } from './daily.js';
 import { makeUnit, makeBuilding, makeVillage, distTo, dist } from './entities.js';
@@ -116,6 +116,7 @@ export class Game {
     this.cmem = Array.from({ length: n }, () => ({}));   // the foes' siege camps each house has seen before its towns, by camp id, with the men last seen by each (T91; the rivals' answer reads it, T93)
     this.shrines = []; this._shrT = 0;   // sacred sites (T82): { id, tx, ty, size, x, y, holder, who, prog, contest, t }
     this.weds = [];   // royal marriages (T69): { from (the house that gave the heir), to, heir: { name, age, trait }, t }
+    this.outlaws = []; this._outT = 0;   // outlaw camps (T84): { id, tx, ty, x, y, max, men, hp, dealt: { team: blows }, loot, raidT, back, troubled: [village ids], t }
     this.relics = []; this._relT = 0;   // relics (T96): { id, x, y, carrier (unit id or -1), home (building id or -1), t }
     this.walk = new Uint8Array(this.W * this.H);
     this.block = new Uint8Array(this.W * this.H);
@@ -145,6 +146,7 @@ export class Game {
     this.recomputeWalk();
     if (!this.tutorial && this.placeShrines(map.starts.slice(0, n))) this.recomputeWalk();   // T82 (none in the tutorial's lessons)
     if (!this.tutorial) this.placeRelics(map.starts.slice(0, n));   // T96 (after the sites, which they keep clear of; they block nothing)
+    if (!this.tutorial) this.placeOutlaws(map.starts.slice(0, n));   // T84 (after the sites and relics, which they keep clear of; they block nothing)
     this.updateVisibility(true);
     this.log(PLAYER, `${this.biomeLabel}. Your home village of thirty folk, three serfs and a starting purse: draft more serfs, raise a mine, a market and a keep, then claim the villages around you.`, 'info');
   }
@@ -1393,6 +1395,113 @@ export class Game {
       if (who.team === PLAYER) this.log(PLAYER, `Your ${UNITS[who.kind]?.label?.toLowerCase() || 'man'} has found ${this.relicName(r)}: ${this.relicHall(PLAYER, who.x, who.y) ? 'he carries it home to a keep or temple, slowly' : 'raise a keep or a temple to house it'}.`, 'good', who);
       else if (this.wasSeen(PLAYER, r.x, r.y) && this.vis[PLAYER][Math.floor(r.y) * this.W + Math.floor(r.x)]) this.log(PLAYER, `${this.players[who.team]?.name || 'A house'} has taken up ${this.relicName(r)}.`, 'info', r);
     }
+  }
+  // ---- T84: outlaw camps (OUTLAW). Placed once from the map alone, like the relics (no chance drawn): ground the homes can walk to, far from
+  // every home and each other, clear of ore, fords, villages, sites and relics, best between the houses, with the tile's own spread. A camp
+  // blocks no ground; its band is a number of men (drawn round the fire by render.js), fought where it stands.
+  placeOutlaws(starts) {
+    const { W, H, terrain, resAt } = this, want = Object.entries(OUTLAW.count).find(([w]) => W <= +w)?.[1] ?? 4;
+    if (!starts.length) return 0;
+    const reach = this.homeReach(starts); if (!reach) return 0;
+    const minStart = W * OUTLAW.start, gap = W * OUTLAW.gap, edge = Math.max(6, Math.round(W * 0.05)), cand = [];
+    for (let ty = edge; ty < H - edge; ty += 3) for (let tx = edge; tx < W - edge; tx += 3) {
+      let ok = true;
+      for (let y = ty - 2; y <= ty + 2 && ok; y++) for (let x = tx - 2; x <= tx + 2 && ok; x++) { const i = y * W + x; if (!reach[i] || terrain[i] === T_FORD || (resAt[i] >= 0 && this.resources[resAt[i]]?.amount > 0)) ok = false; }
+      if (!ok) continue;
+      if (this.villages.some((v) => Math.max(tx - (v.tx + v.size), v.tx - tx, ty - (v.ty + v.size), v.ty - ty) < 7)) continue;
+      if (this.shrines.some((h) => Math.hypot(h.x - tx - 0.5, h.y - ty - 0.5) < 10) || this.relics.some((r) => Math.hypot(r.x - tx - 0.5, r.y - ty - 0.5) < 6)) continue;
+      const ds = starts.map(([sx, sy]) => Math.hypot(sx + 1.5 - tx, sy + 1.5 - ty)).sort((a, b) => a - b);
+      if (ds[0] < minStart) continue;
+      const jit = (((tx * 2654435761) ^ (ty * 40503)) >>> 0) % 1000 / 1000;   // (the tile's own spread: the same every time)
+      cand.push({ tx, ty, score: -Math.abs(ds[0] - W * OUTLAW.ring) - 0.2 * ((ds[1] ?? ds[0]) - ds[0]) + jit * W * 0.1 });   // (best about OUTLAW.ring x board from the nearest home, nearer the middle between two)
+    }
+    cand.sort((a, b) => b.score - a.score || a.ty - b.ty || a.tx - b.tx);
+    for (const c of cand) {
+      if (this.outlaws.length >= want) break;
+      if (this.outlaws.some((o) => Math.hypot(o.tx - c.tx, o.ty - c.ty) < gap)) continue;
+      const max = OUTLAW.min + ((c.tx * 7 + c.ty * 13) % (OUTLAW.max - OUTLAW.min + 1));   // (the band's size from the tile, not a draw)
+      this.outlaws.push({ id: this.outlaws.length + 1, tx: c.tx, ty: c.ty, x: c.tx + 0.5, y: c.ty + 0.5, max, men: max, hp: max * OUTLAW.hp, dealt: {}, loot: 0, raidT: OUTLAW.raid * (1 + this.outlaws.length * 0.25), back: 0, troubled: [], t: 0 });
+    }
+    return this.outlaws.length;
+  }
+  outlawName(o) { return OUTLAW.names[(o.id - 1) % OUTLAW.names.length]; }
+  // a live outlaw camp whose band reaches (x, y) (null: none): men standing there are in its fight
+  outlawAt(x, y, pad = 0) { for (const o of this.outlaws) if (o.men > 0 && Math.hypot(o.x - x, o.y - y) <= OUTLAW.r + pad) return o; return null; }
+  // a man's blow a second against a band (what powerOf weighs, without his health)
+  blowRate(u) {
+    const s = UNITS[u.kind]; if (!s || !s.dmg || !this.ranked(u) || SIEGE.has(u.kind)) return 0;
+    return ((s.dmg + (u.dmgAdd || 0) + (this.gearOf(u, 'weapon')?.dmg || 0)) * (1 + RANK_BONUS.dmg * (u.rank || 0))) / this.cdOf(u);
+  }
+  // no fighter of `team` within OUTLAW.guard of (x, y): fair game for a raid
+  unguarded(team, x, y) { return !this.unitsNear(x, y, OUTLAW.guard).some((g) => g.team === team && g.hp > 0 && !g.inside && this.blowRate(g) > 0 && Math.hypot(g.x - x, g.y - y) <= OUTLAW.guard); }
+  updateOutlaws(dt) {
+    if (!this.outlaws.length || (this._outT += dt) < OUTLAW.step) return;
+    const step = this._outT; this._outT = 0;
+    const seenBy = (o) => this.wasSeen(PLAYER, o.x, o.y);
+    for (const o of this.outlaws) {
+      if (this.canSee(PLAYER, o.x, o.y)) o.pm = o.men;   // what the player last saw of the band (drawn under fog; read by no rule)
+      if (o.men <= 0) {   // an empty camp: a new band comes after a long while, if the ground stays empty
+        if (this.time < o.back) continue;
+        if (this.unitsNear(o.x, o.y, OUTLAW.clear).some((u) => u.team >= 0 && u.hp > 0 && Math.hypot(u.x - o.x, u.y - o.y) <= OUTLAW.clear)) continue;
+        if (this.buildings.some((b) => b.team >= 0 && b.hp > 0 && Math.hypot(b.x - o.x, b.y - o.y) <= OUTLAW.clear)) { o.back = this.time + OUTLAW.back; continue; }
+        o.men = o.max; o.hp = o.max * OUTLAW.hp; o.dealt = {}; o.loot = 0; o.troubled = []; o.raidT = this.time + OUTLAW.raid; o.t = this.time;
+        if (this.canSee(PLAYER, o.x, o.y)) o.pm = o.men;
+        if (seenBy(o)) this.log(PLAYER, `Outlaws have come back to ${this.outlawName(o)}.`, 'warn', o);
+        continue;
+      }
+      const near = this.unitsNear(o.x, o.y, OUTLAW.r + 1).filter((u) => u.team >= 0 && u.hp > 0 && u.inside == null && this.blowRate(u) > 0 && Math.hypot(u.x - o.x, u.y - o.y) <= OUTLAW.r)
+        .sort((a, b) => Math.hypot(a.x - o.x, a.y - o.y) - Math.hypot(b.x - o.x, b.y - o.y) || a.id - b.id);   // (armed men only: a serf or camel passing by is robbed at the raid, not cut down)
+      if (near.length) {   // the fight at the camp: both sides strike for the step
+        let blows = 0;
+        for (const u of near) { const b = this.blowRate(u) * step; blows += b; o.dealt[u.team] = (o.dealt[u.team] || 0) + b; u.engagedT = this.time; }
+        const men = o.men;
+        for (let i = 0; i < men; i++) { const u = near[i % near.length]; if (u.hp > 0) this.damage(u, OUTLAW.dmg * step, -2, null); }
+        o.hp = Math.max(0, o.hp - blows); o.men = Math.ceil(o.hp / OUTLAW.hp - 1e-9);
+        if (o.men <= 0) { this.clearOutlaws(o, near); continue; }
+      }
+      if (this.time >= o.raidT) { o.raidT = this.time + OUTLAW.raid; this.outlawRaid(o); }
+    }
+  }
+  // the band robs the nearest unguarded camel, serf, mine or village within its leash
+  outlawRaid(o) {
+    const L = OUTLAW.leash, d = (e) => Math.hypot(e.x - o.x, e.y - o.y), cand = [];
+    for (const u of this.unitsNear(o.x, o.y, L)) if (u.team >= 0 && u.hp > 0 && u.inside == null && (u.kind === 'camel' || u.kind === 'serf') && d(u) <= L && this.unguarded(u.team, u.x, u.y)) cand.push(u);
+    for (const b of this.buildings) if (b.kind === 'mine' && b.team >= 0 && b.hp > 0 && b.built >= 1 && d(b) <= L && this.unguarded(b.team, b.x, b.y)) cand.push(b);
+    for (const v of this.villages) if (d(v) <= L && (v.stores?.food || 0) > 0 && (v.owner < 0 || this.unguarded(v.owner, v.x, v.y))) cand.push(v);
+    cand.sort((a, b) => d(a) - d(b) || (a.id ?? 0) - (b.id ?? 0));
+    const t = cand[0]; if (!t) return false;
+    const name = this.outlawName(o);
+    if (t.type === 'village') {
+      const took = Math.min(t.stores.food, OUTLAW.grain); t.stores.food -= took; o.loot += took * 0.5;
+      if (t.owner >= 0) t.loyalty = Math.max(0, t.loyalty - OUTLAW.sour);
+      if (!o.troubled.includes(t.id)) o.troubled.push(t.id);
+      if (t.owner === PLAYER) this.log(PLAYER, `Outlaws from ${name} raided ${t.name} and carried off ${Math.round(took)} grain: its folk blame you (-${OUTLAW.sour} loyalty). Send soldiers to clear the camp.`, 'bad', t, { ping: true });
+      return true;
+    }
+    const p = this.players[t.team], coin = t.kind === 'serf' ? 0 : Math.min(Math.max(0, p.gold), OUTLAW.steal);
+    p.gold -= coin; o.loot += coin;
+    this.damage(t, OUTLAW.hurt, -2, null);
+    if (t.team === PLAYER) this.log(PLAYER, `Outlaws from ${name} fell on your ${t.type === 'unit' ? UNITS[t.kind].label.toLowerCase() : BUILDINGS[t.kind].label.toLowerCase()}${coin ? ` and took ${Math.round(coin)} coin` : ''}. Send soldiers to clear the camp.`, 'bad', t, { ping: true });
+    return true;
+  }
+  // the band is broken: the house that struck hardest takes the purse and the hoard, and the villages near the camp and those it troubled warm to it
+  clearOutlaws(o, near) {
+    const win = Object.keys(o.dealt).map(Number).filter((t) => this.players[t]?.alive).sort((a, b) => o.dealt[b] - o.dealt[a] || a - b)[0];
+    const purse = OUTLAW.purse + Math.round(o.loot), name = this.outlawName(o);
+    o.men = 0; o.hp = 0; o.back = this.time + OUTLAW.back; o.t = this.time;
+    if (this.canSee(PLAYER, o.x, o.y) || near.some((u) => u.team === PLAYER)) o.pm = 0;   // (the player's men saw it broken, even if none lived to stand there)
+    if (win == null) { o.dealt = {}; o.loot = 0; o.troubled = []; return; }
+    this.earn(win, 'loot', purse);
+    for (const u of near) if (u.team === win && u.hp > 0 && this.blowRate(u) > 0) this.award(u, XP.kill);
+    let warmed = 0;
+    for (const v of this.villages) {
+      if (!(o.troubled.includes(v.id) || Math.hypot(v.x - o.x, v.y - o.y) <= OUTLAW.near)) continue;
+      if (v.owner === win) { v.loyalty = Math.min(100, v.loyalty + OUTLAW.loyal); warmed++; }
+      else if (v.owner < 0 && (v.lean == null || v.lean < 0 || v.lean === win)) { v.lean = win; v.loyalty = Math.min(100, v.loyalty + OUTLAW.loyal); warmed++; }
+    }
+    if (win === PLAYER) this.log(PLAYER, `Your men have broken the outlaws of ${name}: ${purse} coin from their hoard${warmed ? `, and ${warmed} village${warmed === 1 ? '' : 's'} near it think the better of you` : ''}.`, 'good', o);
+    else if (this.wasSeen(PLAYER, o.x, o.y)) this.log(PLAYER, `${this.players[win].name} has broken the outlaws of ${name}.`, 'info', o);
+    o.dealt = {}; o.loot = 0; o.troubled = [];
   }
   // T91: the nearest building or village of house `of` within r of (x, y) (null: none), what a camp of its foe sits before
   campBefore(of, x, y, r = CAMP.siege) {
@@ -2877,6 +2986,7 @@ export class Game {
       }
     }
     for (const h of this.shrines) if (Math.max(tx - (h.tx + h.size), h.tx - (tx + s.size), ty - (h.ty + h.size), h.ty - (ty + s.size)) < BUILD_GAP + 1) return { ok: false, reason: 'Too close to a sacred site: leave it room' };   // (T82: its stones and pilgrims' ground, mines too)
+    for (const o of this.outlaws || []) if (o.men > 0 && Math.max(tx - o.x, o.x - (tx + s.size), ty - o.y, o.y - (ty + s.size)) < OUTLAW.keep) return { ok: false, reason: `Outlaws camp here (${this.outlawName(o)}): clear them first` };   // (T84: an empty camp may be built over)
     if (this.wallsOff(tx, ty, s.size)) return { ok: false, reason: 'Would wall off a pocket of ground' };
     if (s.onDeposit) {
       const nodes = this.depositsUnder(tx, ty, s.size);
@@ -4036,7 +4146,7 @@ export class Game {
     this.updateWanderers(dt);
     this.updateSally(dt);
     this.updateUnits(dt); this.updateGear(dt); this.separate(dt); this.autoCamels(dt);
-    this.updateProjectiles(dt); this.updateBattles(dt); this.updateNeeds(dt); this.updateWorks(dt); this.updateMercs(); this.updateCamps(dt); this.updateShrines(dt); this.updateRelics(dt);
+    this.updateProjectiles(dt); this.updateBattles(dt); this.updateNeeds(dt); this.updateWorks(dt); this.updateMercs(); this.updateCamps(dt); this.updateShrines(dt); this.updateRelics(dt); this.updateOutlaws(dt);
     if (this.aiOn) updateAI(this, dt);
     this.cleanup();
     this.checkEnd(dt);
@@ -5170,8 +5280,8 @@ export class Game {
       players: clean(this.players), known: this.known, offers: clean(this.offers), opinion: this.opinion, whyOp: this.whyOp, letters: clean(this.letters), cool: this.cool, nextLetter: this.nextLetter, snub: this.snub, rel: this.rel, relSince: this.relSince,
       alertT: this.alertT, winHold: this.winHold, richHold: this.richHold, named: this.named.map((x) => (x ? [...x] : [])),
       resAmt: this.resources.map((r) => r.amount), resCov: this.resources.filter((r) => r.covered).map((r) => r.id), seen: this.seen.map(rle), vis: this.vis.map(rle), mem: this.mem, vmem: this.vmem, amem: this.amem, battles: this.battles, battleLog: this.battleLog, nextBattle: this.nextBattle, warBook: this.warBook, warsPast: this.warsPast,
-      coalitions: this.coalitions, wrongs: this.wrongs, coalEnd: this.coalEnd, nextCoalition: this.nextCoalition, camps: this.camps, nextCamp: this.nextCamp, cmem: this.cmem, shrines: this.shrines, relics: this.relics, weds: this.weds,
-      timers: clean({ _shrT: this._shrT, _relT: this._relT, visT: this.visT, _opT: this._opT, _crewT: this._crewT, _crewV: this._crewV, _refitT: this._refitT, _sallyT: this._sallyT, _inflT: this._inflT, _infl: this._infl, _stance: this._stance || {}, _batT: this._batT, _coalT: this._coalT, _needT: this._needT, _needN: this._needN, _mercSeenT: this._mercSeenT }),   // (the houses' cached readings of each other: a load re-reading them early played on differently, T-055)
+      coalitions: this.coalitions, wrongs: this.wrongs, coalEnd: this.coalEnd, nextCoalition: this.nextCoalition, camps: this.camps, nextCamp: this.nextCamp, cmem: this.cmem, shrines: this.shrines, relics: this.relics, outlaws: this.outlaws, weds: this.weds,
+      timers: clean({ _shrT: this._shrT, _relT: this._relT, _outT: this._outT, visT: this.visT, _opT: this._opT, _crewT: this._crewT, _crewV: this._crewV, _refitT: this._refitT, _sallyT: this._sallyT, _inflT: this._inflT, _infl: this._infl, _stance: this._stance || {}, _batT: this._batT, _coalT: this._coalT, _needT: this._needT, _needN: this._needN, _mercSeenT: this._mercSeenT }),   // (the houses' cached readings of each other: a load re-reading them early played on differently, T-055)
     };
   }
   restore(d) {
@@ -5196,6 +5306,7 @@ export class Game {
     for (const e of [...this.units, ...this.buildings, ...this.villages]) for (const k in e) if (k[0] === '_') e[k] = deref(e[k]);
     this.floaters = []; this.fx = []; this.alerts = []; this.events.length = 0;
     this.relics = Array.isArray(d.relics) ? d.relics : []; this._relT ??= 0;   // (an older save: no relics, T96)
+    this.outlaws = Array.isArray(d.outlaws) ? d.outlaws : []; this._outT ??= 0;   // (an older save: no outlaw camps, T84)
     this.weds = Array.isArray(d.weds) ? d.weds : [];   // (an older save: no marriages, T69)
     this.shrines = d.shrines || [];   // (an older save: no sacred sites, T82; set before the walk grid, which their stones block)
     this.recomputeWalk();

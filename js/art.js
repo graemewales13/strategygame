@@ -60,6 +60,10 @@ const SHRINE_PAINTED = [];
 // the relic chest (T96, ARTREQUIREMENTS priority 48): RELIC_ART.relic once 'relic' is listed in RELIC_PAINTED; until then render.js draws it in code
 export const RELIC_ART = {};
 const RELIC_PAINTED = [];
+// outlaw camps (T84, ARTREQUIREMENTS priority 51): OUTLAW_ART.camp (a band at home) and .burnt (broken), OUTLAW_ART.outlaw (one figure,
+// facing right) once listed in OUTLAW_PAINTED; until then render.js draws the camp and its men in code
+export const OUTLAW_ART = {};
+const OUTLAW_PAINTED = [];
 // painted ground tiles cut from the terrain sheet: TILES[kind][variant], kind = grass dry sand rock dirt snow
 export const TILE_KINDS = ['grass', 'dry', 'sand', 'rock', 'dirt', 'snow'];
 export const TILES = {};
@@ -89,6 +93,7 @@ export function loadArt() {
   for (const k of AFTER_PAINTED) one(AFTER_ART, k, `assets/shared/aftermath/${k}.png`);
   for (const k of SHRINE_PAINTED) one(SHRINE_ART, k, `assets/shared/sites/shrine_${k}.png`);
   for (const k of RELIC_PAINTED) one(RELIC_ART, k, `assets/shared/sites/${k}.png`);
+  for (const k of OUTLAW_PAINTED) one(OUTLAW_ART, k, k === 'outlaw' ? 'assets/shared/units/outlaw.png' : `assets/shared/sites/outlaw_${k}.png`);
   for (const sz of ['1tile']) for (const k of VILLAGE_ART_KEYS) jobs.push(new Promise((res) => { const i = new Image(); i.onload = () => { VIMG[sz][k] = i; res(); }; i.onerror = () => res(); i.src = `assets/shared/villages/${sz}/${k}.png`; }));
   for (const n of SHARED) jobs.push(new Promise((res) => { const i = new Image(); i.onload = () => { SIMG[n.split('/')[1]] = i; res(); }; i.onerror = () => res(); i.src = `assets/shared/${n}.png`; }));
   return Promise.all(jobs);

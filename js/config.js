@@ -520,6 +520,23 @@ export const SHRINE = { count: { 160: 3, 320: 4, 400: 5 }, size: 2, r: 4, take: 
 // seen within `reach` tiles of its seat, when it keeps `spare` idle fighters besides; it looks each `look` s.
 export const RELIC = { count: { 160: 3, 320: 4, 400: 4 }, start: 0.16, gap: 0.16, pick: 1.3, home: 3, coin: 0.6, slow: 0.7, step: 0.5, holds: ['keep', 'temple'],
   ai: { after: 120, look: 7, reach: 90, again: 90, spare: 2 } };
+// T84 outlaw camps (Manor Lords' bandit camps, Northgard's wild dens, AoE's gaia): `count` camps per board size (none in the tutorial), placed
+// once from the map alone (no chance drawn), on ground the homes can walk to, `start` x board from every home (best about `ring` x board from
+// the nearest, the edge of its reach), `gap` x board apart, clear of
+// villages, sacred sites and relics. A camp blocks no ground (placement audits untouched) but nothing may be built within `keep` tiles of it.
+// Its band is `min`-`max` men (from the tile, not a draw), each of `hp` health. Every `step` s the band fights the armed men (soldiers,
+// recruits, scouts, kings) of any house within `r` tiles: each outlaw strikes one, nearest first, for `dmg` a second, and they strike back
+// (their blow a second). Serfs and camels passing by are not cut down, only robbed at the raid. Every `raid` s the band robs the nearest unguarded camel, serf, mine or village within `leash` tiles (no fighter of its own house
+// within `guard`): a camel or mine loses `steal` coin to them, a village `grain` grain (and `sour` loyalty to its lord), a man or building
+// takes `hurt`. Cleared, the house that struck hardest takes `purse` coin and whatever the band had stolen (income 'loot'), and the villages
+// within `near` tiles and those the band troubled grow `loyal` warmer to it (free ones lean to it). After `back` s a band comes back to an
+// empty camp if no man or building of any house stands within `clear` tiles. Never a win (DEMANDS: conquest only).
+// ai: from `after` s a rival looks each `look` s for a live camp its eyes have seen within `reach` x board (at least `near` tiles) of its seat and sends idle fighters
+// whose strength is `odds` x the band's (keeping `spare` at home), once a camp each `again` s.
+export const OUTLAW = { count: { 160: 3, 320: 4, 400: 4 }, start: 0.12, ring: 0.18, gap: 0.14, keep: 3, min: 3, max: 5, hp: 55, r: 4, dmg: 4, step: 1,
+  raid: 45, leash: 12, guard: 6, steal: 18, grain: 20, sour: 3, hurt: 14, purse: 120, near: 24, loyal: 8, back: 480, clear: 12,
+  names: ['Wolfshead Camp', 'Black Hollow', 'Gallows Wood', 'Raven Dene', 'Cutpurse Hill'],
+  ai: { after: 150, look: 9, reach: 0.3, near: 50, again: 90, odds: 2.5, spare: 2 } };
 export const SEASON = {
   len: 150, warn: 45, aiStore: 1.2, aiLead: 60,
   field: { r: 18, hurt: 0.004, floor: 0.4 },

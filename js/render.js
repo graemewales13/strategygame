@@ -4,7 +4,7 @@ import {
   PLAYER, DISTRICT, HOUSES, T_WATER, T_FORD, T_DIRT, UNITS, BUILDINGS, INFLUENCE, STORES, HAUL, T_GRASS, T_DRY, MATS, GOOD_COLOR, GOOD_LABEL, MINE_JOBS, packOf, SIEGE, SIGNAL, WARCRY, AFTERMATH } from './config.js';
 import { TerrainCache, FogLayer } from './terrain.js';
 import { gfx } from './gfx.js';
-import { tinted, ramSprite, camelSprite, oreSprite, mineSprite, paintedMine, IMG, SIMG, VIMG, FUNIT, UIART, ORE_ART, AFTER_ART, armedKey, factionSprite, siegeSprite, SHRINE_ART, RELIC_ART } from './art.js';
+import { tinted, ramSprite, camelSprite, oreSprite, mineSprite, paintedMine, IMG, SIMG, VIMG, FUNIT, UIART, ORE_ART, AFTER_ART, armedKey, factionSprite, siegeSprite, SHRINE_ART, RELIC_ART, OUTLAW_ART } from './art.js';
 import { battleLitter, battleMarks } from './battle.js';
 import { WOMEN } from './names.js';
 
@@ -142,6 +142,7 @@ export class Renderer {
     }
     for (const w of g.wanderers || []) if (isVis(w.x, w.y) && w.x > x0 && w.x < x1 && w.y > y0 && w.y < y1) items.push({ o: w, k: 5, z: w.x + w.y + 0.2 });
     for (const sh of g.shrines || []) if (isSeen(sh.x, sh.y) && inView(sh)) items.push({ o: sh, k: 8, z: sh.tx + sh.ty + sh.size * 2 - 1 });   // sacred sites (T82)
+    for (const o of g.outlaws || []) if (isSeen(o.x, o.y) && o.x > x0 - 3 && o.x < x1 + 3 && o.y > y0 - 3 && o.y < y1 + 3) items.push({ o, k: 10, z: o.x + o.y });   // outlaw camps (T84)
     for (const r of g.relics || []) if (r.carrier < 0 && r.home < 0 && isVis(r.x, r.y) && r.x > x0 && r.x < x1 && r.y > y0 && r.y < y1) items.push({ o: r, k: 9, z: r.x + r.y });   // relics lying free, where your eyes are (T96)
     for (const f of g.fx || []) if (f.kind === 'ruin' && g.time - f.born < RUIN_LIFE && (isVis(f.x, f.y) || (f.pv && isSeen(f.x, f.y))) && f.x > x0 && f.x < x1 && f.y > y0 && f.y < y1) items.push({ o: f, k: 6, z: f.tx + f.ty + f.size * 2 - 1.5 });
     this.orderAround(items);
@@ -159,6 +160,7 @@ export class Renderer {
       else if (it.k === 6) this.ruin(ctx, e, g, z);
       else if (it.k === 7) this.remembered(ctx, e, ui, t, z);
       else if (it.k === 8) this.shrine(ctx, e, g, isVis(e.x, e.y), t, z);
+      else if (it.k === 10) this.outlawCamp(ctx, e, isVis(e.x, e.y), t, z);
       else if (it.k === 9) { const [rx, ry] = this.toScreen(e.x, e.y); ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(rx, ry, 11 * z, 5 * z, 0, 0, 7); ctx.fill(); this.relicChest(ctx, rx, ry - 2 * z, 22 * z, t, e.id); this.hit(e, 'relic', rx - 13 * z, ry - 24 * z, rx + 13 * z, ry + 4 * z); }
       else this.prop(ctx, e, z);
     }
@@ -478,6 +480,49 @@ export class Renderer {
     }
     ctx.restore();
     this.hit(s, 'shrine', sx - 40 * z, sy - 40 * z, sx + 40 * z, sy + 18 * z);
+  }
+  // an outlaw camp (T84): the painted camp (ARTREQUIREMENTS priority 51) once delivered, else drawn in code: a ragged hide lean-to and a brush
+  // shelter round a fire, a gibbet of stolen pots; its band (hooded men with spear and club) round the fire only where your eyes are now
+  // (out of sight the camp is drawn as last explored, empty). A broken camp is cold ash and a fallen shelter.
+  outlawCamp(ctx, o, live, t, z) {
+    const [sx, sy] = this.toScreen(o.x, o.y), lit = (live ? o.men : o.pm ?? o.max) > 0, img = OUTLAW_ART[lit ? 'camp' : 'burnt'];
+    ctx.save();
+    if (img) { const w = 96 * z, h = (img.height / img.width) * w; ctx.drawImage(img, sx - w / 2, sy + 20 * z - h, w, h); }
+    else {
+      ctx.fillStyle = 'rgba(40,30,18,0.32)'; ctx.beginPath(); ctx.ellipse(sx, sy, 42 * z, 20 * z, 0, 0, 7); ctx.fill();   // trodden ground
+      ctx.fillStyle = '#2f2a22'; for (let i = 0; i < 6; i++) { const a = (i / 6) * 6.283; ctx.beginPath(); ctx.ellipse(sx + Math.cos(a) * 5 * z, sy + Math.sin(a) * 2.5 * z, 1.5 * z, 1 * z, 0, 0, 7); ctx.fill(); }   // fire stones
+      ctx.fillStyle = lit ? '#3b2b1c' : '#2a2a2a'; ctx.beginPath(); ctx.ellipse(sx, sy, 3.5 * z, 1.6 * z, 0, 0, 7); ctx.fill();   // ash
+      if (lit) { const a = 0.55 + Math.sin(t * 8 + o.id) * 0.15, gr = 8 * z, g2 = ctx.createRadialGradient(sx, sy - 2 * z, 0, sx, sy - 2 * z, gr); g2.addColorStop(0, `rgba(255,150,50,${a})`); g2.addColorStop(1, 'rgba(255,100,30,0)'); ctx.fillStyle = g2; ctx.fillRect(sx - gr, sy - 2 * z - gr, gr * 2, gr * 2); }
+      const lean = (x, y, w, h, down) => {   // a lean-to of poles and patched hides (fallen flat when the camp is broken)
+        ctx.lineWidth = Math.max(1, 1.2 * z); ctx.strokeStyle = '#3a2a18';
+        if (down) { ctx.fillStyle = '#5a4630'; ctx.beginPath(); ctx.moveTo(x - w, y); ctx.lineTo(x + w, y - 3 * z); ctx.lineTo(x + w * 0.8, y + 3 * z); ctx.lineTo(x - w * 0.9, y + 4 * z); ctx.closePath(); ctx.fill(); ctx.stroke(); return; }
+        ctx.fillStyle = '#6b5236'; ctx.beginPath(); ctx.moveTo(x - w, y); ctx.lineTo(x - w * 0.6, y - h); ctx.lineTo(x + w * 0.7, y - h * 0.8); ctx.lineTo(x + w, y); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#4e3b26'; ctx.fillRect(x - w * 0.3, y - h * 0.75, w * 0.5, h * 0.35); ctx.fillStyle = '#7d6444'; ctx.fillRect(x + w * 0.15, y - h * 0.55, w * 0.4, h * 0.3);   // (patches)
+        ctx.beginPath(); ctx.moveTo(x - w * 0.6, y - h); ctx.lineTo(x - w * 0.75, y - h - 5 * z); ctx.moveTo(x + w * 0.7, y - h * 0.8); ctx.lineTo(x + w * 0.85, y - h * 0.8 - 5 * z); ctx.stroke();   // (pole ends)
+      };
+      lean(sx - 24 * z, sy - 8 * z, 15 * z, 18 * z, !lit); lean(sx + 22 * z, sy - 10 * z, 12 * z, 14 * z, !lit);
+      ctx.strokeStyle = '#3a2a18'; ctx.lineWidth = Math.max(1, 1.3 * z);   // a pole rack hung with stolen pots and a sack
+      ctx.beginPath(); ctx.moveTo(sx + 26 * z, sy + 10 * z); ctx.lineTo(sx + 26 * z, sy - 6 * z); ctx.moveTo(sx + 38 * z, sy + 8 * z); ctx.lineTo(sx + 38 * z, sy - 8 * z); ctx.moveTo(sx + 25 * z, sy - 5 * z); ctx.lineTo(sx + 39 * z, sy - 7 * z); ctx.stroke();
+      ctx.fillStyle = '#5b5b58'; ctx.beginPath(); ctx.arc(sx + 30 * z, sy - 2 * z, 2.4 * z, 0, 7); ctx.fill(); ctx.fillStyle = '#a08860'; ctx.fillRect(sx + 33 * z, sy - 5 * z, 4 * z, 6 * z);
+    }
+    if (lit && live) {   // the band round the fire
+      const fig = OUTLAW_ART.outlaw;
+      for (let i = 0; i < o.men; i++) {
+        const a = (i / Math.max(1, o.men)) * 6.283 + 0.6, x = sx + Math.cos(a) * 19 * z, y = sy + Math.sin(a) * 9 * z + 3 * z, bob = Math.abs(Math.sin(t * 2 + i * 1.7 + o.id)) * 1 * z;
+        this.shadowAt(ctx, x, y + 1 * z, 4.5 * z, 1.8 * z, 0.3);
+        if (fig) { const h = 30 * z, w = (fig.width / fig.height) * h; ctx.save(); if (Math.cos(a) > 0) { ctx.translate(x, 0); ctx.scale(-1, 1); ctx.translate(-x, 0); } ctx.drawImage(fig, x - w / 2, y - h - bob, w, h); ctx.restore(); continue; }
+        const h = 22 * z, f = Math.cos(a) > 0 ? -1 : 1;   // a hooded man in a dun cloak, a spear or club in hand
+        ctx.fillStyle = '#3c3a26'; ctx.strokeStyle = '#17150d'; ctx.lineWidth = Math.max(1, 0.8 * z);
+        ctx.beginPath(); ctx.moveTo(x - 4.5 * z, y - bob); ctx.lineTo(x - 3 * z, y - h * 0.72 - bob); ctx.lineTo(x + 3 * z, y - h * 0.72 - bob); ctx.lineTo(x + 4.5 * z, y - bob); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#2c2a1c'; ctx.beginPath(); ctx.arc(x, y - h * 0.8 - bob, 3.2 * z, 0, 7); ctx.fill(); ctx.stroke();   // the hood
+        ctx.fillStyle = '#b48a64'; ctx.beginPath(); ctx.arc(x + f * 1 * z, y - h * 0.79 - bob, 1.5 * z, 0, 7); ctx.fill();   // a face in its shadow
+        ctx.strokeStyle = '#5a4127'; ctx.lineWidth = Math.max(1, 1.1 * z); ctx.beginPath();
+        if (i % 2) { ctx.moveTo(x + f * 5 * z, y - bob); ctx.lineTo(x + f * 6 * z, y - h * 1.15 - bob); ctx.stroke(); ctx.fillStyle = '#8a8a86'; ctx.beginPath(); ctx.moveTo(x + f * 6 * z, y - h * 1.15 - bob); ctx.lineTo(x + f * 5 * z, y - h * 1.0 - bob); ctx.lineTo(x + f * 7 * z, y - h * 1.0 - bob); ctx.closePath(); ctx.fill(); }   // a spear
+        else { ctx.moveTo(x + f * 4 * z, y - h * 0.35 - bob); ctx.lineTo(x + f * 8 * z, y - h * 0.75 - bob); ctx.stroke(); ctx.fillStyle = '#4a3420'; ctx.beginPath(); ctx.arc(x + f * 8 * z, y - h * 0.75 - bob, 1.8 * z, 0, 7); ctx.fill(); }   // a club
+      }
+    }
+    ctx.restore();
+    this.hit(o, 'outlaw', sx - 40 * z, sy - 34 * z, sx + 40 * z, sy + 16 * z);
   }
   // a relic chest (T96): the painted chest (ARTREQUIREMENTS priority 48) once delivered, else an oak box with iron straps, a pitched lid with a
   // gilt ridge and a warm glow at the seam, drawn in code; (x, y) is the foot of the chest, w its width
@@ -1220,6 +1265,12 @@ export class Minimap {
       ctx.beginPath(); ctx.moveTo(x, y - 5); ctx.lineTo(x + 5, y); ctx.lineTo(x, y + 5); ctx.lineTo(x - 5, y); ctx.closePath();
       ctx.fillStyle = s.holder >= 0 ? HOUSES[s.holder].accent : '#b9b4a6'; ctx.fill(); ctx.strokeStyle = '#000'; ctx.lineWidth = 1; ctx.stroke();
       ctx.fillStyle = '#f4ecd8'; ctx.fillRect(x - 0.5, y - 2.5, 1, 5); ctx.fillRect(x - 2, y - 1, 4, 1);   // (a small cross: a holy place)
+    }
+    for (const o of g.outlaws || []) {   // outlaw camps (T84): a dark red cross where a band camps on ground you have seen, a grey one where it is broken
+      if (g.fogOn && !seen[Math.floor(o.y) * g.W + Math.floor(o.x)]) continue;
+      const x = o.x * sx, y = o.y * sy;
+      ctx.strokeStyle = '#000'; ctx.lineWidth = 3.2; ctx.beginPath(); ctx.moveTo(x - 3.5, y - 3.5); ctx.lineTo(x + 3.5, y + 3.5); ctx.moveTo(x + 3.5, y - 3.5); ctx.lineTo(x - 3.5, y + 3.5); ctx.stroke();
+      ctx.strokeStyle = (vis[Math.floor(o.y) * g.W + Math.floor(o.x)] || !g.fogOn ? o.men : o.pm ?? o.max) > 0 ? '#c0392b' : '#8a857a'; ctx.lineWidth = 1.6; ctx.stroke(); ctx.lineWidth = 1;
     }
     for (const r of g.relics || []) {   // relics (T96): a gold square where one lies on ground you have seen, and a carried one wherever it goes (seen by all); a housed one is not marked
       if (r.home >= 0 || (r.carrier < 0 && g.fogOn && !seen[Math.floor(r.y) * g.W + Math.floor(r.x)])) continue;
