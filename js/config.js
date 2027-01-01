@@ -531,10 +531,14 @@ export const RELIC = { count: { 160: 3, 320: 4, 400: 4 }, start: 0.16, gap: 0.16
 // takes `hurt`. Cleared, the house that struck hardest takes `purse` coin and whatever the band had stolen (income 'loot'), and the villages
 // within `near` tiles and those the band troubled grow `loyal` warmer to it (free ones lean to it). After `back` s a band comes back to an
 // empty camp if no man or building of any house stands within `clear` tiles. Never a win (DEMANDS: conquest only).
+// Slice 2: a raid is walked. `party` men (one at least kept at the fire) go at `pace` tiles a second to the mark and rob it within `reach`
+// if it is still unguarded, else turn back; a chase longer than `chase` s is given up. Armed men within `meet` tiles fight the party on the
+// road; cut down, the coin and grain it carried go to the house that struck hardest. A party out when its fire is taken scatters.
 // ai: from `after` s a rival looks each `look` s for a live camp its eyes have seen within `reach` x board (at least `near` tiles) of its seat and sends idle fighters
 // whose strength is `odds` x the band's (keeping `spare` at home), once a camp each `again` s.
 export const OUTLAW = { count: { 160: 3, 320: 4, 400: 4 }, start: 0.12, ring: 0.18, gap: 0.14, keep: 3, min: 3, max: 5, hp: 55, r: 4, dmg: 4, step: 1,
   raid: 45, leash: 12, guard: 6, steal: 18, grain: 20, sour: 3, hurt: 14, purse: 120, near: 24, loyal: 8, back: 480, clear: 12,
+  party: 2, pace: 2.2, meet: 2.5, reach: 1.5, chase: 30,
   names: ['Wolfshead Camp', 'Black Hollow', 'Gallows Wood', 'Raven Dene', 'Cutpurse Hill'],
   ai: { after: 150, look: 9, reach: 0.3, near: 50, again: 90, odds: 2.5, spare: 2 } };
 export const SEASON = {

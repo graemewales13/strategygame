@@ -4423,6 +4423,55 @@ test('royal marriages, slice 2 (T69): a rival offers the player a match by lette
   assert.ok(ui.includes("marry: `${uiImg('marks', 'wedding'") && ui.includes("marry: 'Decline'"), 'the letter card has Accept the match and Decline');
 });
 
+test('outlaw raiders on the road (T84 slice 2): a party walks out, is met by soldiers, cut down for its plunder; a party out scatters when its fire is taken; a guarded mark sends it home; saved', () => {
+  const O = CONFIG.OUTLAW;
+  const g = new Game({ seed: 5, houses: 3, ai: false, size: 160, fog: false }), o = g.outlaws[1], p = g.players[PLAYER];
+  const tick = (n) => { for (let i = 0; i < n * 4; i++) { g.time += 0.25; g.updateOutlaws(0.25); } };
+  for (const v of g.villages) if (Math.hypot(v.x - o.x, v.y - o.y) < O.leash + 2) v.stores.food = 0;   // (only the camel to rob)
+  const camel = g.addUnit('camel', PLAYER, o.x + 8, o.y); camel.task = { type: 'idle' }; p.gold = 500;
+  if (!g.walk[Math.floor(camel.y) * g.W + Math.floor(camel.x)]) { camel.x = o.x; camel.y = o.y + 8; }
+  o.raidT = g.time; g.updateOutlaws(1); const r = o.raid;
+  assert.ok(r && r.n === 2, 'a party of two goes out'); assert.equal(o.men + r.n, o.max, 'the band is the fire and the party');
+  assert.ok(Math.abs(o.hp + r.hp - o.max * O.hp) < 1e-6, 'health split with the party');
+  let i = 0; while (o.raid && !o.raid.back && i++ < 200) { g.time += 0.25; g.updateOutlaws(0.25); }
+  assert.equal(p.gold, 500 - O.steal, 'robbed'); assert.equal(o.raid.loot, O.steal);
+  // saved with the party on the road
+  { const g2 = new Game({ seed: 5, houses: 3, ai: false, size: 160, fog: false }).restore(JSON.parse(JSON.stringify(g.serialize()))); assert.deepEqual(g2.outlaws[1].raid, o.raid, 'the party is saved'); }
+  // three footmen in its way home cut it down and take the coin back
+  const rx = o.raid.x, ry = o.raid.y, men = [0, 1, 2].map((k) => g.addUnit('footman', PLAYER, rx + 0.5, ry - 1 + k));
+  const gold0 = p.gold; let s = 0; while (o.raid && s++ < 120) { for (const u of men) { u.x = o.raid.x + 0.5; u.y = o.raid.y; } g.time += 0.25; g.updateOutlaws(0.25); }
+  assert.equal(o.raid, null, 'the party was cut down'); assert.equal(o.men, o.max - 2, 'two fewer at the fire');
+  assert.equal(p.gold, gold0 + O.steal, 'the stolen coin taken back'); assert.ok(g.events.some((e) => /cut down raiders of .* and took back 18 coin/.test(e.text)));
+  for (const u of men) u.hp = 0; g.cleanup();
+  // a guarded mark: the party turns back empty-handed and rejoins the band
+  const o0 = g.outlaws[0], camel2 = g.addUnit('camel', PLAYER, o0.x + 7, o0.y); camel2.task = { type: 'idle' };
+  if (!g.walk[Math.floor(camel2.y) * g.W + Math.floor(camel2.x)]) { camel2.x = o0.x; camel2.y = o0.y + 7; }
+  for (const v of g.villages) if (Math.hypot(v.x - o0.x, v.y - o0.y) < O.leash + 2) v.stores.food = 0;
+  o0.raidT = g.time; g.updateOutlaws(1); assert.ok(o0.raid, 'out');
+  const guard = g.addUnit('footman', PLAYER, camel2.x + 1, camel2.y); const gold1 = p.gold;
+  tick(30); assert.equal(o0.raid, null, 'home again'); assert.equal(o0.men, o0.max, 'all back'); assert.equal(p.gold, gold1, 'nothing robbed');
+  guard.hp = 0; g.cleanup();
+  // a party out scatters when its fire is taken; what it carried is the band's, in the purse
+  o0.raidT = g.time; g.updateOutlaws(1); assert.ok(o0.raid, 'out again'); o0.raid.loot = 10;
+  const army = [0, 1, 2, 3].map((k) => g.addUnit('footman', PLAYER, o0.x + 1, o0.y - 1.5 + k)), gold2 = p.gold;
+  for (let k = 0; k < 80 && o0.men > 0; k++) { g.time += 0.25; g.updateOutlaws(0.25); }
+  assert.equal(o0.men, 0); assert.equal(o0.raid, null, 'the party scattered');
+  assert.ok(p.gold - gold2 >= O.purse + 10 - 1e-6, 'its plunder in the purse');
+  for (const u of army) u.hp = 0; g.cleanup();
+  // a rival weighs the whole band, raiders out included (T-201)
+  { const h = new Game({ seed: 5, houses: 3, ai: false, size: 160, fog: false }), R = 2, seat = h.seatOf(R), rp = h.players[R];
+    const c = h.outlaws.slice().sort((a, b) => Math.hypot(a.x - seat.x, a.y - seat.y) - Math.hypot(b.x - seat.x, b.y - seat.y))[0];
+    assert.ok(Math.hypot(c.x - seat.x, c.y - seat.y) <= Math.max(O.ai.near, h.W * O.ai.reach), 'a camp within reach of house 2 on this seed');
+    {
+      h.time = O.ai.after; c.raid = { n: 2, hp: 2 * O.hp, x: c.x + 5, y: c.y, path: [], back: false, loot: 0, grain: 0, dealt: {}, t0: 0 }; c.men = c.max - 2;
+      const idle = Array.from({ length: 10 }, (_, k) => h.addUnit('footman', R, seat.x + 2 + (k % 5), seat.y + 4 + Math.floor(k / 5)));
+      aiClearOutlaws(h, R, rp, seat, h.time);
+      const sent = idle.filter((u) => u.task.type === 'amove');
+      assert.ok(sent.reduce((a, u) => a + u.hp * h.blowRate(u), 0) >= c.max * O.hp * O.dmg * O.ai.odds, `enough for the whole band (${sent.length} sent)`);
+    } }
+  // a lone outlaw does not raid
+  const o3 = g.outlaws[2]; o3.hp = O.hp * 0.9; o3.men = 1; o3.raidT = g.time; g.updateOutlaws(1); assert.equal(o3.raid, undefined, 'a lone man keeps his fire');
+});
 test('outlaw camps (T84): placed from the map alone, far from the homes; the band fights men at its fire and raids the unguarded near it; broken for a purse, the hoard and warmer villages; comes back to empty ground; saved; rivals clear the near ones', () => {
   const O = CONFIG.OUTLAW;
   for (const size of [160, 320, 400]) {
@@ -4442,9 +4491,11 @@ test('outlaw camps (T84): placed from the map alone, far from the homes; the ban
   // nothing may be built beside a live camp
   { const r = g.canPlace(PLAYER, 'market', Math.floor(o.x) - 1, Math.floor(o.y) - 1); assert.equal(r.ok, false); assert.match(r.reason, /Outlaws camp here/); }
   // a lone serf at the fire is struck; four footmen break the band
+  const raid = (c, max = 60) => { for (let i = 0; i < max * 4 && c.raid; i++) { g.time += 0.25; g.updateOutlaws(0.25); } };   // (slice 2: a raid is walked out and home)
   const serf = g.addUnit('serf', PLAYER, o.x + 1, o.y); const s0 = serf.hp; g.updateOutlaws(1);
   assert.equal(serf.hp, s0, 'a serf at the fire is not cut down between raids'); o.raidT = g.time; g.updateOutlaws(1);
-  assert.equal(serf.hp, s0 - O.hurt, 'he is robbed at the raid'); serf.hp = 0; g.cleanup();
+  assert.ok(o.raid && o.raid.n === 2 && o.men === o.max - 2, 'two men go out to rob him, the rest keep the fire'); raid(o);
+  assert.equal(serf.hp, s0 - O.hurt, 'he is robbed at the raid'); assert.equal(o.men, o.max, 'the party came home'); serf.hp = 0; g.cleanup();
   const men = [0, 1, 2, 3].map((i) => g.addUnit('footman', PLAYER, o.x + 1.5, o.y - 1.5 + i));
   const gold0 = p.gold, band = o.men; o.loot = 30;
   let steps = 0; while (o.men > 0 && steps++ < 60) g.updateOutlaws(1);
@@ -4462,16 +4513,22 @@ test('outlaw camps (T84): placed from the map alone, far from the homes; the ban
   assert.equal(o.men, o.max, 'a new band on empty ground'); assert.ok(g.events.some((e) => /Outlaws have come back/.test(e.text)));
   // a raid: an unguarded camel near the camp loses coin; a guarded one is left alone
   const o2 = g.outlaws[1], camel = g.addUnit('camel', PLAYER, o2.x + O.r + 2, o2.y); p.gold = 500;
-  for (const v of g.villages) if (Math.hypot(v.x - o2.x, v.y - o2.y) < Math.hypot(camel.x - o2.x, camel.y - o2.y) + 0.5) v.stores.food = 0;   // (nothing nearer to rob)
+  o2.raid = null; o2.men = o2.max; o2.hp = o2.max * O.hp;   // (the long wait above sent a party out at a village: start this camp afresh)
+  for (const v of g.villages) if (Math.hypot(v.x - o2.x, v.y - o2.y) < O.leash + 2) v.stores.food = 0;   // (nothing else to rob)
   const guard = g.addUnit('footman', PLAYER, camel.x + 1, camel.y); o2.raidT = g.time; o2.loot = 0; g.updateOutlaws(1);
   assert.equal(p.gold, 500, 'a guarded camel is not robbed'); guard.hp = 0; g.cleanup();
+  assert.ok(!o2.raid, 'no party goes out for a guarded camel');
   o2.raidT = g.time; o2.loot = 0; const c0 = camel.hp; g.updateOutlaws(1);
-  assert.equal(p.gold, 500 - O.steal, 'an unguarded camel is robbed'); assert.ok(camel.hp < c0); assert.equal(o2.loot, O.steal);
+  assert.ok(o2.raid, 'a party walks out'); assert.equal(p.gold, 500, 'nothing taken before it gets there');
+  let walked = 0; while (o2.raid && !o2.raid.back && walked++ < 200) { g.time += 0.25; g.updateOutlaws(0.25); }
+  assert.ok(walked > 4, `it walks to the camel (${walked} quarter-seconds)`);
+  assert.equal(p.gold, 500 - O.steal, 'an unguarded camel is robbed'); assert.ok(camel.hp < c0); assert.equal(o2.raid.loot, O.steal, 'the party carries it');
+  raid(o2); assert.equal(o2.loot, O.steal, 'home, it joins the hoard');
   assert.ok(g.events.some((e) => /Outlaws from .* fell on your camel and took 18 coin/.test(e.text)));
   // a raided village of the player loses grain and loyalty; breaking the band warms it again
   camel.hp = 0; g.cleanup();
   const v = g.villages.find((x) => x.owner === PLAYER); const vx = v.x, vy = v.y; v.x = o2.x + O.r + 3; v.y = o2.y; v.stores.food = 100; v.loyalty = 50;
-  o2.raidT = g.time; g.updateOutlaws(1);
+  o2.raidT = g.time; g.updateOutlaws(1); raid(o2);
   assert.equal(v.stores.food, 100 - O.grain); assert.equal(v.loyalty, 50 - O.sour); assert.ok(o2.troubled.includes(v.id));
   const army = [0, 1, 2, 3, 4].map((i) => g.addUnit('footman', PLAYER, o2.x + 1, o2.y - 2 + i));
   for (let i = 0; i < 60 && o2.men > 0; i++) g.updateOutlaws(1);

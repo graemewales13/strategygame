@@ -15,7 +15,7 @@ import { gfx, setQuality } from './gfx.js';
 import {
   COALITION, NEED, SEASON, DOCTRINE, DIFFICULTY, HANDICAP, LEVEL_KEYS, counterWords, CLASS_WORD, ARMY_SEEN, answerTo, TILE, MAP_SIZES, PLAYER, KING, HOUSES, FACTIONS, UNITS, BUILDINGS, BUILD_ORDER_UI, RES, RES_LABEL, NODE_RES, VILLAGE_KINDS, AFTERMATH, WARE_JOY, DEMOLISH, BUILDERS, MIN_HOUSES, MAX_HOUSES, RELATIONS, MATS, MINEABLE, REFIT, SPY_INTEL, CAMEL_CAP, ROUTE_STOPS, ROUTE, WAREHOUSE_CAP, DISTRICT, LINKS, SPY_FEE, TRAIN, STANCES, STANCE, IDLE_ALERT, FORMATIONS, FORMATION, DRAFT, WAGE_FREE, INCOME_SOURCES, TAX, SHELF_CAP, MARKET_RADIUS, ALL_GOODS, GOOD_LABEL, GOOD_COLOR, GOOD_INFO, RES_VALUE, MINE_MAX_WORKERS, MINE_JOBS, RANKS, RANK_BONUS, SCIENCE, ARMS_STEEL, SCI_SILVER, SMELT, GARRISON, DRILL, TRAITS, ABILITIES, LEVY, VILLAGE_GARRISON, POP_HOUSING, SETTLE_FOOD, FARLANDS, DEEDS, CAPTAIN, TEMPERS, TECH, TECH_KEYS, GEAR, GEAR_KEYS, CRAFT_QUEUE, packWords, packOf, SIEGE_STORE, PEACE_COIN, CEDE, WAR_BOOK, BELL, KEEP_ARROWS, unitPlural, plural, FEAST, FEED, WARCRY, routWords, HEIR, WORKS, MERC, WAGE, TAVERN_REFRESH, CAMP, RELIC, MARRY } from './config.js';
 import { shrineRows, shrineTip, shrineRule, relicRows, relicTip, relicRule, relicLine } from './shrines.js';
-import { outlawTip } from './outlaws.js';
+import { outlawTip, raiderTip, outlawRows, outlawRule } from './outlaws.js';
 import { drawCrest, drawVale } from './render.js';
 import { intel, ranking, DIPLO, pactWhy, allianceNeed, dread, coalitionOf, coalitionAgainst, coalitionWords, coalitionCall, wrongOf, wed } from './diplomacy.js';
 import { groupUnits, groupRow, cleanGroups } from './groups.js';
@@ -265,7 +265,8 @@ export class UI {
       const sh = h && h.type === 'shrine' ? h.o : null;   // a sacred site names itself too (T82)
       const rl = h && h.type === 'relic' ? h.o : null;   // and a relic lying free (T96)
       const ol = h && h.type === 'outlaw' ? h.o : null;   // and an outlaw camp (T84)
-      if (sh || rl || ol) { tip.innerHTML = sh ? shrineTip(this.game, sh) : ol ? outlawTip(this.game, ol) : relicTip(this.game, rl); tip.classList.remove('hidden'); this.placeTip(e); this.nodeTip = true; }
+      const rd = h && h.type === 'raiders' ? (this.game.outlaws || []).find((o) => o.raid === h.o) : null;   // and its raiders on the road (T84 slice 2)
+      if (sh || rl || ol || rd) { tip.innerHTML = sh ? shrineTip(this.game, sh) : ol ? outlawTip(this.game, ol) : rd ? raiderTip(this.game, rd) : relicTip(this.game, rl); tip.classList.remove('hidden'); this.placeTip(e); this.nodeTip = true; }
       else if (n) { tip.innerHTML = `<b>${n.kind === 'gold' ? 'Gold' : GOOD_LABEL[n.kind]} deposit</b><br>${Math.round(n.amount)} left · ${n.covered ? 'being mined' : n.kind === 'gold' ? 'serfs can pan it, or raise a Mine on it' : 'raise a Mine on it'}`; tip.classList.remove('hidden'); this.placeTip(e); this.nodeTip = true; }
       else if (this.nodeTip) { this.nodeTip = false; tip.classList.add('hidden'); } }
     if (this.drag) {
@@ -349,7 +350,7 @@ export class UI {
     const eu = h && h.type === 'unit' ? ho : null, v = h && h.type === 'village' ? ho : null, b = h && h.type === 'building' ? ho : null, n = h && h.type === 'node' ? ho : null;
     if (ho) { wx = ho.x + (ho.type === 'node' ? 0.5 : 0); wy = ho.y + (ho.type === 'node' ? 0.5 : 0); } // act on the thing itself, not the ground behind its sprite
     let color = '#8fe08f';
-    if ((eu && eu.team !== PLAYER) || (v && v.owner !== PLAYER) || (b && b.team !== PLAYER) || (h?.type === 'outlaw' && ho.men > 0)) color = '#e0685a';   // (T84: men sent to an outlaw camp go to fight it)
+    if ((eu && eu.team !== PLAYER) || (v && v.owner !== PLAYER) || (b && b.team !== PLAYER) || (h?.type === 'outlaw' && ho.men > 0) || h?.type === 'raiders') color = '#e0685a';   // (T84: men sent to an outlaw camp or its raiders go to fight them)
     else if (n) color = '#e2c15e';
     if (units.length && fight && !(eu && eu.team !== PLAYER) && !(v && v.owner !== PLAYER) && !(b && b.team !== PLAYER)) {
       this.host.send({ type: 'amove', ids: units.map((u) => u.id), x: wx, y: wy, queue: shift });
@@ -1021,6 +1022,8 @@ export class UI {
       if (g.shrines?.length) html += `<div class="ctitle" data-tip="${encodeURIComponent(`<b>Sacred sites</b><br>${shrineRule()}`)}">Sacred sites</div><div class="letters sites">${sites.map((r) => `<div class="lrow ${r.mine ? 'accepted' : 'note'} srow" data-act="bgo" data-x="${r.s.x}" data-y="${r.s.y}" title="Show the site">${esc(`${r.name.replace(/^the /, 'The ')}: ${r.holder}${r.state ? `, ${r.state}` : ''} · ${r.d} tiles from your seat`)}</div>`).join('') || `<div class="hint">${g.shrines.length} sacred sites stand between the houses; none found yet. Scouts find them.</div>`}</div>`; }
     { const rows = relicRows(g);   // the relics you know of (T96), each a click to where it is
       if (g.relics?.length) html += `<div class="ctitle" data-tip="${encodeURIComponent(`<b>Relics</b><br>${relicRule()}`)}">Relics</div><div class="letters relics">${rows.map((r) => `<div class="lrow ${r.mine ? 'accepted' : 'note'} srow" data-act="bgo" data-x="${r.x}" data-y="${r.y}" title="Show it">${esc(`${r.name.replace(/^the /, 'The ')}: ${r.where} · ${r.d} tiles from your seat`)}</div>`).join('') || `<div class="hint">${g.relics.length} relics lie in the wild; none found yet. Scouts find them.</div>`}${g.relicsOf(PLAYER).length ? `<div class="hint">Your relics bring ${Math.round(g.relicsOf(PLAYER).length * RELIC.coin * 60)} coin a minute.</div>` : ''}</div>`; }
+    { const rows = outlawRows(g);   // the outlaw camps you have found (T84 slice 2), each a click to its spot
+      if (g.outlaws?.length) html += `<div class="ctitle" data-tip="${encodeURIComponent(`<b>Outlaws</b><br>${outlawRule()}`)}">Outlaws</div><div class="letters outlaws">${rows.map((r) => `<div class="lrow ${r.live ? 'declined' : 'note'} srow" data-act="bgo" data-x="${r.x}" data-y="${r.y}" title="Show the camp">${esc(r.text)}</div>`).join('') || `<div class="hint">${g.outlaws.length} outlaw bands camp in the wild; none found yet. Scouts find them.</div>`}</div>`; }
     html += `<div class="ctitle">Correspondence</div><div class="letters">${g.letters.filter((l) => l.to === PLAYER || l.from === PLAYER).slice(0, 14).map((l) => this.letterRow(l)).join('') || '<div class="hint">No letters yet. Rival lords write once they have met you.</div>'}</div>`;
     return html;
   }

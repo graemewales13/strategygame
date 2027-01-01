@@ -1,7 +1,8 @@
 // Outlaw camps click-through (T84): serve the repo on :8123, then `node tools/outlaw-smoke.cjs [dir]`. At 1366x768 starts a Skirmish, checks
 // the valley has its camps, hovers the nearest (the tooltip names it and its band), selects five footmen beside it and right-clicks the camp
 // (they go to fight it), lets the fight run (the band is broken, the log says so, the purse is paid) and hovers again (broken). With a dir,
-// shoots the camp with its band at zoom 2 and the broken camp (no pink).
+// shoots the camp with its band at zoom 2 and the broken camp (no pink). Slice 2: raiders walk from a second camp to an unguarded camel,
+// the hover over them names them, and the Council's Outlaws section lists the camps found (shot too with a dir).
 const { chromium } = require('playwright');
 (async () => {
   const b = await chromium.launch(); const p = await b.newPage({ viewport: { width: 1366, height: 768 } });
@@ -39,6 +40,25 @@ const { chromium } = require('playwright');
   tip = await tipNow();
   ok.push(['the hover then says it is broken', tip.shown && /broken/.test(tip.text), JSON.stringify(tip)]);
   if (dir) { await p.mouse.move(683, 740); await p.waitForTimeout(300); await p.screenshot({ path: `${dir}/outlaw-broken.png` }); }
+  // slice 2: raiders walk out from another camp toward an unguarded camel; a hover over them names them; the Council lists the camps
+  await p.evaluate(() => { const { game: g, ui } = window.__seven, seat = g.seatOf(0);
+    const o = g.outlaws.filter((x) => x.id !== window.__camp && x.men > 1)[0]; window.__camp2 = o.id;
+    for (const v of g.villages) if (Math.hypot(v.x - o.x, v.y - o.y) < 14) v.stores.food = 0;
+    let cx = o.x + 7, cy = o.y; if (!g.walk[Math.floor(cy) * g.W + Math.floor(cx)]) { cx = o.x; cy = o.y + 7; }
+    const c = g.addUnit('camel', 0, cx, cy); c.task = { type: 'idle' }; g.players[0].gold = 400;
+    o.raidT = g.time; for (let i = 0; i < 20 && !(o.raid && Math.hypot(o.raid.x - o.x, o.raid.y - o.y) > 2.5); i++) g.tick(0.1);
+    g.updateVisibility(true); ui.r.cam.zoom = 2; ui.r.centerOn(o.raid.x, o.raid.y); ui.paused = true; });
+  await p.waitForTimeout(600);
+  const rpos = await p.evaluate(() => { const { game: g, ui } = window.__seven, o = g.outlaws.find((x) => x.id === window.__camp2), [x, y] = ui.r.toScreen(o.raid.x, o.raid.y); const c = ui.r.canvas.getBoundingClientRect(); return [c.left + x, c.top + y - 12]; });
+  await p.mouse.move(rpos[0], rpos[1]); await p.waitForTimeout(400); await p.mouse.move(rpos[0] + 1, rpos[1]); await p.waitForTimeout(400);
+  tip = await tipNow();
+  ok.push(['a hover over raiders on the road names them', tip.shown && /Outlaws of/.test(tip.text) && /raiders? out to rob|going home/.test(tip.text), JSON.stringify(tip)]);
+  if (dir) { await p.mouse.move(683, 740); await p.waitForTimeout(300); await p.screenshot({ path: `${dir}/outlaw-raiders.png` }); }
+  await p.evaluate(() => { window.__seven.ui.paused = false; });
+  await p.keyboard.press('c'); await p.waitForTimeout(500);
+  const council = await p.evaluate(() => { const el = document.querySelector('.letters.outlaws'); return el ? { rows: el.querySelectorAll('.lrow').length, text: el.textContent } : null; });
+  ok.push(['the Council lists the outlaw camps found', !!council && council.rows >= 2 && /tiles from your seat/.test(council.text), JSON.stringify(council)]);
+  if (dir) { await p.evaluate(() => document.querySelector('.letters.outlaws')?.scrollIntoView({ block: 'center' })); await p.waitForTimeout(200); await p.screenshot({ path: `${dir}/outlaw-council.png` }); }
   for (const [name, pass, info] of ok) console.log(pass ? 'ok  ' : 'FAIL', name, pass ? '' : info);
   console.log('errors', JSON.stringify(errs));
   await b.close();

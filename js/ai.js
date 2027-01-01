@@ -962,7 +962,7 @@ export function clearOutlaws(game, team, p, seat, t) {
   const o = want[0]; if (!o) return false;
   const idle = game.units.filter((u) => u.team === team && u.hp > 0 && !u.inside && u.kind !== 'king' && game.blowRate(u) > 0 && game.fighter(u) && u.task.type === 'idle' && u.reliefIn == null)
     .sort((a, b) => Math.hypot(a.x - o.x, a.y - o.y) - Math.hypot(b.x - o.x, b.y - o.y) || a.id - b.id);
-  const band = o.men * OUTLAW.hp * OUTLAW.dmg, go = [];
+  const band = (o.men + (o.raid?.n || 0)) * OUTLAW.hp * OUTLAW.dmg, go = [];   // (the whole band: raiders out come home to the fight, T-201)
   let str = 0;
   for (const u of idle) { if (str >= band * A.odds) break; go.push(u); str += u.hp * game.blowRate(u); }
   if (str < band * A.odds || idle.length - go.length < A.spare) return false;

@@ -143,6 +143,7 @@ export class Renderer {
     for (const w of g.wanderers || []) if (isVis(w.x, w.y) && w.x > x0 && w.x < x1 && w.y > y0 && w.y < y1) items.push({ o: w, k: 5, z: w.x + w.y + 0.2 });
     for (const sh of g.shrines || []) if (isSeen(sh.x, sh.y) && inView(sh)) items.push({ o: sh, k: 8, z: sh.tx + sh.ty + sh.size * 2 - 1 });   // sacred sites (T82)
     for (const o of g.outlaws || []) if (isSeen(o.x, o.y) && o.x > x0 - 3 && o.x < x1 + 3 && o.y > y0 - 3 && o.y < y1 + 3) items.push({ o, k: 10, z: o.x + o.y });   // outlaw camps (T84)
+    for (const o of g.outlaws || []) if (o.raid && isVis(o.raid.x, o.raid.y) && o.raid.x > x0 && o.raid.x < x1 && o.raid.y > y0 && o.raid.y < y1) items.push({ o, k: 11, z: o.raid.x + o.raid.y + 0.2 });   // raiders on the road (T84 slice 2)
     for (const r of g.relics || []) if (r.carrier < 0 && r.home < 0 && isVis(r.x, r.y) && r.x > x0 && r.x < x1 && r.y > y0 && r.y < y1) items.push({ o: r, k: 9, z: r.x + r.y });   // relics lying free, where your eyes are (T96)
     for (const f of g.fx || []) if (f.kind === 'ruin' && g.time - f.born < RUIN_LIFE && (isVis(f.x, f.y) || (f.pv && isSeen(f.x, f.y))) && f.x > x0 && f.x < x1 && f.y > y0 && f.y < y1) items.push({ o: f, k: 6, z: f.tx + f.ty + f.size * 2 - 1.5 });
     this.orderAround(items);
@@ -161,6 +162,7 @@ export class Renderer {
       else if (it.k === 7) this.remembered(ctx, e, ui, t, z);
       else if (it.k === 8) this.shrine(ctx, e, g, isVis(e.x, e.y), t, z);
       else if (it.k === 10) this.outlawCamp(ctx, e, isVis(e.x, e.y), t, z);
+      else if (it.k === 11) this.raiders(ctx, e, t, z);
       else if (it.k === 9) { const [rx, ry] = this.toScreen(e.x, e.y); ctx.fillStyle = 'rgba(0,0,0,0.3)'; ctx.beginPath(); ctx.ellipse(rx, ry, 11 * z, 5 * z, 0, 0, 7); ctx.fill(); this.relicChest(ctx, rx, ry - 2 * z, 22 * z, t, e.id); this.hit(e, 'relic', rx - 13 * z, ry - 24 * z, rx + 13 * z, ry + 4 * z); }
       else this.prop(ctx, e, z);
     }
@@ -506,12 +508,35 @@ export class Renderer {
       ctx.fillStyle = '#5b5b58'; ctx.beginPath(); ctx.arc(sx + 30 * z, sy - 2 * z, 2.4 * z, 0, 7); ctx.fill(); ctx.fillStyle = '#a08860'; ctx.fillRect(sx + 33 * z, sy - 5 * z, 4 * z, 6 * z);
     }
     if (lit && live) {   // the band round the fire
-      const fig = OUTLAW_ART.outlaw;
       for (let i = 0; i < o.men; i++) {
         const a = (i / Math.max(1, o.men)) * 6.283 + 0.6, x = sx + Math.cos(a) * 19 * z, y = sy + Math.sin(a) * 9 * z + 3 * z, bob = Math.abs(Math.sin(t * 2 + i * 1.7 + o.id)) * 1 * z;
-        this.shadowAt(ctx, x, y + 1 * z, 4.5 * z, 1.8 * z, 0.3);
-        if (fig) { const h = 30 * z, w = (fig.width / fig.height) * h; ctx.save(); if (Math.cos(a) > 0) { ctx.translate(x, 0); ctx.scale(-1, 1); ctx.translate(-x, 0); } ctx.drawImage(fig, x - w / 2, y - h - bob, w, h); ctx.restore(); continue; }
-        const h = 22 * z, f = Math.cos(a) > 0 ? -1 : 1;   // a hooded man in a dun cloak, a spear or club in hand
+        this.outlawMan(ctx, x, y, z, Math.cos(a) > 0 ? -1 : 1, i, bob, null);
+      }
+    }
+    ctx.restore();
+    this.hit(o, 'outlaw', sx - 40 * z, sy - 34 * z, sx + 40 * z, sy + 16 * z);
+  }
+  // a raiding party on the road (T84 slice 2): its men walking in a file, drawn only where your eyes are now; the painted walk frames
+  // (priority 51, outlaw_walk1-4) once delivered, else the same hooded men as at the fire, with a sack on the back of one carrying plunder
+  raiders(ctx, o, t, z) {
+    const r = o.raid, [sx, sy] = this.toScreen(r.x, r.y), moving = !r.hold && r.path.length > 0, f = r.f || 1;
+    ctx.save();
+    for (let i = 0; i < r.n; i++) {
+      const x = sx + (i ? -8 * z * f : 0), y = sy + (i ? -3 * z : 0), frame = moving ? 1 + (Math.floor(t * 8 + i * 2) % 4) : 0, bob = moving ? Math.abs(Math.sin(t * 8 + i)) * 1.2 * z : 0;
+      this.outlawMan(ctx, x, y, z, f, i, bob, frame || null);
+      if (i === 0 && (r.loot > 0 || r.grain > 0)) { ctx.fillStyle = '#a08860'; ctx.strokeStyle = '#4a3a22'; ctx.lineWidth = Math.max(1, 0.7 * z); ctx.beginPath(); ctx.ellipse(x - f * 4.5 * z, y - 13 * z - bob, 3.2 * z, 4 * z, 0, 0, 7); ctx.fill(); ctx.stroke(); }   // (a sack of plunder on his back)
+    }
+    ctx.restore();
+    this.hit(r, 'raiders', sx - 16 * z, sy - 30 * z, sx + 16 * z, sy + 6 * z);
+  }
+  // one outlaw (f: -1 faces right, 1 left; frame 1-4 a walk frame, null standing): painted once delivered, else drawn in code
+  outlawMan(ctx, x, y, z, f, i, bob, frame) {
+    {
+      const fig = (frame && OUTLAW_ART[`outlaw_walk${frame}`]) || OUTLAW_ART.outlaw;
+      this.shadowAt(ctx, x, y + 1 * z, 4.5 * z, 1.8 * z, 0.3);
+      if (fig) { const h = 30 * z, w = (fig.width / fig.height) * h; ctx.save(); if (f < 0) { ctx.translate(x, 0); ctx.scale(-1, 1); ctx.translate(-x, 0); } ctx.drawImage(fig, x - w / 2, y - h - bob, w, h); ctx.restore(); return; }
+      {
+        const h = 22 * z;   // a hooded man in a dun cloak, a spear or club in hand
         ctx.fillStyle = '#3c3a26'; ctx.strokeStyle = '#17150d'; ctx.lineWidth = Math.max(1, 0.8 * z);
         ctx.beginPath(); ctx.moveTo(x - 4.5 * z, y - bob); ctx.lineTo(x - 3 * z, y - h * 0.72 - bob); ctx.lineTo(x + 3 * z, y - h * 0.72 - bob); ctx.lineTo(x + 4.5 * z, y - bob); ctx.closePath(); ctx.fill(); ctx.stroke();
         ctx.fillStyle = '#2c2a1c'; ctx.beginPath(); ctx.arc(x, y - h * 0.8 - bob, 3.2 * z, 0, 7); ctx.fill(); ctx.stroke();   // the hood
@@ -521,8 +546,6 @@ export class Renderer {
         else { ctx.moveTo(x + f * 4 * z, y - h * 0.35 - bob); ctx.lineTo(x + f * 8 * z, y - h * 0.75 - bob); ctx.stroke(); ctx.fillStyle = '#4a3420'; ctx.beginPath(); ctx.arc(x + f * 8 * z, y - h * 0.75 - bob, 1.8 * z, 0, 7); ctx.fill(); }   // a club
       }
     }
-    ctx.restore();
-    this.hit(o, 'outlaw', sx - 40 * z, sy - 34 * z, sx + 40 * z, sy + 16 * z);
   }
   // a relic chest (T96): the painted chest (ARTREQUIREMENTS priority 48) once delivered, else an oak box with iron straps, a pitched lid with a
   // gilt ridge and a warm glow at the seam, drawn in code; (x, y) is the foot of the chest, w its width
@@ -1272,6 +1295,7 @@ export class Minimap {
       ctx.strokeStyle = '#000'; ctx.lineWidth = 3.2; ctx.beginPath(); ctx.moveTo(x - 3.5, y - 3.5); ctx.lineTo(x + 3.5, y + 3.5); ctx.moveTo(x + 3.5, y - 3.5); ctx.lineTo(x - 3.5, y + 3.5); ctx.stroke();
       ctx.strokeStyle = (vis[Math.floor(o.y) * g.W + Math.floor(o.x)] || !g.fogOn ? o.men : o.pm ?? o.max) > 0 ? '#c0392b' : '#8a857a'; ctx.lineWidth = 1.6; ctx.stroke(); ctx.lineWidth = 1;
     }
+    for (const o of g.outlaws || []) if (o.raid && (!g.fogOn || vis[Math.floor(o.raid.y) * g.W + Math.floor(o.raid.x)])) { const x = o.raid.x * sx, y = o.raid.y * sy; ctx.fillStyle = '#000'; ctx.fillRect(x - 2, y - 2, 4, 4); ctx.fillStyle = '#c0392b'; ctx.fillRect(x - 1.2, y - 1.2, 2.4, 2.4); }   // raiders on the road, where your eyes are now (T84 slice 2)
     for (const r of g.relics || []) {   // relics (T96): a gold square where one lies on ground you have seen, and a carried one wherever it goes (seen by all); a housed one is not marked
       if (r.home >= 0 || (r.carrier < 0 && g.fogOn && !seen[Math.floor(r.y) * g.W + Math.floor(r.x)])) continue;
       const x = r.x * sx, y = r.y * sy, c = r.carrier >= 0 ? g.byId.get(r.carrier) : null;

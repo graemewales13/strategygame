@@ -1435,7 +1435,9 @@ export class Game {
   // no fighter of `team` within OUTLAW.guard of (x, y): fair game for a raid
   unguarded(team, x, y) { return !this.unitsNear(x, y, OUTLAW.guard).some((g) => g.team === team && g.hp > 0 && !g.inside && this.blowRate(g) > 0 && Math.hypot(g.x - x, g.y - y) <= OUTLAW.guard); }
   updateOutlaws(dt) {
-    if (!this.outlaws.length || (this._outT += dt) < OUTLAW.step) return;
+    if (!this.outlaws.length) return;
+    for (const o of this.outlaws) if (o.raid) this.walkRaid(o.raid, dt);   // (slice 2: a raiding party walks every tick, fights and robs on the step)
+    if ((this._outT += dt) < OUTLAW.step) return;
     const step = this._outT; this._outT = 0;
     const seenBy = (o) => this.wasSeen(PLAYER, o.x, o.y);
     for (const o of this.outlaws) {
@@ -1459,34 +1461,110 @@ export class Game {
         o.hp = Math.max(0, o.hp - blows); o.men = Math.ceil(o.hp / OUTLAW.hp - 1e-9);
         if (o.men <= 0) { this.clearOutlaws(o, near); continue; }
       }
-      if (this.time >= o.raidT) { o.raidT = this.time + OUTLAW.raid; this.outlawRaid(o); }
+      if (o.raid) this.stepRaid(o, step);
+      if (this.time >= o.raidT) { o.raidT = this.time + OUTLAW.raid; if (!o.raid) this.outlawRaid(o); }
     }
   }
-  // the band robs the nearest unguarded camel, serf, mine or village within its leash
-  outlawRaid(o) {
+  // what the band would rob now: the nearest unguarded camel, serf, mine or village within its leash (null: nothing)
+  raidTarget(o) {
     const L = OUTLAW.leash, d = (e) => Math.hypot(e.x - o.x, e.y - o.y), cand = [];
-    for (const u of this.unitsNear(o.x, o.y, L)) if (u.team >= 0 && u.hp > 0 && u.inside == null && (u.kind === 'camel' || u.kind === 'serf') && d(u) <= L && this.unguarded(u.team, u.x, u.y)) cand.push(u);
-    for (const b of this.buildings) if (b.kind === 'mine' && b.team >= 0 && b.hp > 0 && b.built >= 1 && d(b) <= L && this.unguarded(b.team, b.x, b.y)) cand.push(b);
-    for (const v of this.villages) if (d(v) <= L && (v.stores?.food || 0) > 0 && (v.owner < 0 || this.unguarded(v.owner, v.x, v.y))) cand.push(v);
+    for (const u of this.unitsNear(o.x, o.y, L)) if (this.raidable(u) && d(u) <= L) cand.push(u);
+    for (const b of this.buildings) if (b.kind === 'mine' && this.raidable(b) && d(b) <= L) cand.push(b);
+    for (const v of this.villages) if (d(v) <= L && this.raidable(v)) cand.push(v);
     cand.sort((a, b) => d(a) - d(b) || (a.id ?? 0) - (b.id ?? 0));
-    const t = cand[0]; if (!t) return false;
-    const name = this.outlawName(o);
+    return cand[0] || null;
+  }
+  // a thing a band may rob: a living camel or serf in the open, a finished mine, a village with grain; none with a fighter of its house near
+  raidable(t) {
+    if (!t) return false;
+    if (t.type === 'village') return (t.stores?.food || 0) > 0 && (t.owner < 0 || this.unguarded(t.owner, t.x, t.y));
+    if (t.type === 'unit') return t.team >= 0 && t.hp > 0 && t.inside == null && (t.kind === 'camel' || t.kind === 'serf') && this.unguarded(t.team, t.x, t.y);
+    return t.type === 'building' && t.kind === 'mine' && t.team >= 0 && t.hp > 0 && t.built >= 1 && this.unguarded(t.team, t.x, t.y);
+  }
+  // T84 slice 2: the band sends a raiding party (OUTLAW.party men, one at least kept at the fire) walking to what it would rob. The party
+  // robs on arrival if the thing is still unguarded, else turns back empty-handed; it gives up a chase after OUTLAW.chase s. Armed men of any
+  // house within OUTLAW.meet of it fight it on the road; cut down, its plunder goes to the house that struck hardest. Home again, the men and
+  // the plunder rejoin the band. A lone outlaw does not raid.
+  outlawRaid(o) {
+    const t = this.raidTarget(o), n = Math.min(OUTLAW.party, o.men - 1);
+    if (!t || n <= 0) return false;
+    const hp = (o.hp * n) / o.men;   // (the party takes its share of the band's wounds)
+    o.hp -= hp; o.men -= n;
+    o.raid = { n, hp, x: o.x, y: o.y, tid: t.id, t0: this.time, back: false, loot: 0, grain: 0, dealt: {}, path: [], f: 1 };
+    this.pathRaid(o);
+    return true;
+  }
+  raidWord(t) { return t.type === 'village' ? `village of ${t.name}` : t.type === 'unit' ? UNITS[t.kind].label.toLowerCase() : BUILDINGS[t.kind].label.toLowerCase(); }
+  // the party's way to its mark (the thing it means to rob, or the camp going home), planned again each step as a camel walks on
+  pathRaid(o) {
+    const r = o.raid, t = r.back ? null : this.byId.get(r.tid), gx = t ? t.x : o.x, gy = t ? t.y : o.y;
+    const p = this.findPath(Math.floor(r.x), Math.floor(r.y), Math.floor(gx), Math.floor(gy));
+    r.path = p && p.length ? p.map(([x, y]) => [x, y]) : [[gx, gy]];
+    if (!p && !r.back) r.back = true;   // (no way there: home)
+  }
+  walkRaid(r, dt) {
+    if (r.hold) return;   // (met on the road, they stand and fight)
+    let go = OUTLAW.pace * dt;
+    while (go > 0 && r.path.length) {
+      const [px, py] = r.path[0], dx = px - r.x, dy = py - r.y, d = Math.hypot(dx, dy);
+      if (Math.abs(dx - dy) > 0.01) r.f = dx - dy > 0 ? 1 : -1;   // (which way he faces on screen: right when going east on the diamond)
+      if (d <= go) { r.x = px; r.y = py; r.path.shift(); go -= d; } else { r.x += (dx / d) * go; r.y += (dy / d) * go; go = 0; }
+    }
+  }
+  stepRaid(o, step) {
+    const r = o.raid;
+    const near = this.unitsNear(r.x, r.y, OUTLAW.meet + 1).filter((u) => u.team >= 0 && u.hp > 0 && u.inside == null && this.blowRate(u) > 0 && Math.hypot(u.x - r.x, u.y - r.y) <= OUTLAW.meet)
+      .sort((a, b) => Math.hypot(a.x - r.x, a.y - r.y) - Math.hypot(b.x - r.x, b.y - r.y) || a.id - b.id);
+    r.hold = near.length > 0;
+    if (near.length) {   // met on the road: they stand and both sides strike for the step, as at the fire
+      let blows = 0;
+      for (const u of near) { const b = this.blowRate(u) * step; blows += b; r.dealt[u.team] = (r.dealt[u.team] || 0) + b; u.engagedT = this.time; }
+      for (let i = 0; i < r.n; i++) { const u = near[i % near.length]; if (u.hp > 0) this.damage(u, OUTLAW.dmg * step, -2, null); }
+      r.hp = Math.max(0, r.hp - blows); r.n = Math.ceil(r.hp / OUTLAW.hp - 1e-9);
+      if (r.n <= 0) { this.raidSlain(o, near); return; }
+    }
+    if (!r.back) {
+      const t = this.byId.get(r.tid);
+      if (!r.warned && t && (t.team === PLAYER || t.owner === PLAYER) && this.canSee(PLAYER, r.x, r.y)) { r.warned = true; this.log(PLAYER, `Outlaws from ${this.outlawName(o)} are on the road toward your ${this.raidWord(t)}. A soldier near it keeps them off.`, 'warn', { x: r.x, y: r.y }, { ping: true }); }   // (once a raid, when your eyes first see the party)
+      if (!this.raidable(t) || this.time - r.t0 > OUTLAW.chase) r.back = true;   // (gone, guarded now, or too long a chase: home empty-handed)
+      else if (Math.hypot(t.x - r.x, t.y - r.y) <= OUTLAW.reach + (t.size || 0) / 2) { this.outlawRob(o, t); r.back = true; }
+    } else if (Math.hypot(o.x - r.x, o.y - r.y) <= 1) {   // home: the men and what they carry rejoin the band
+      o.hp += r.hp; o.men += r.n; o.loot += r.loot + r.grain * 0.5; o.raid = null; return;
+    }
+    this.pathRaid(o);
+  }
+  // the party on the road is cut down: what it carried goes to the house that struck hardest, and its men earn the kill
+  raidSlain(o, near) {
+    const r = o.raid, win = Object.keys(r.dealt).map(Number).filter((t) => this.players[t]?.alive).sort((a, b) => r.dealt[b] - r.dealt[a] || a - b)[0], name = this.outlawName(o);
+    o.raid = null;
+    if (win == null) return;
+    const coin = Math.round(r.loot), grain = Math.round(r.grain);
+    if (coin) this.earn(win, 'loot', coin);
+    if (grain) this.players[win].food = (this.players[win].food || 0) + grain;
+    for (const u of near) if (u.team === win && u.hp > 0 && this.blowRate(u) > 0) this.award(u, XP.kill);
+    if (win === PLAYER) this.log(PLAYER, `Your men cut down raiders of ${name} on the road${coin || grain ? ` and took back ${[coin ? `${coin} coin` : '', grain ? `${grain} grain` : ''].filter(Boolean).join(' and ')}` : ''}.`, 'good', { x: r.x, y: r.y });
+    else if (this.canSee(PLAYER, r.x, r.y)) this.log(PLAYER, `${this.players[win].name} cut down raiders of ${name} on the road.`, 'info', { x: r.x, y: r.y });
+  }
+  // the party robs what it reached: coin from a camel's or mine's house (none from a serf), grain from a village (and loyalty from its lord)
+  outlawRob(o, t) {
+    const r = o.raid, name = this.outlawName(o);
     if (t.type === 'village') {
-      const took = Math.min(t.stores.food, OUTLAW.grain); t.stores.food -= took; o.loot += took * 0.5;
+      const took = Math.min(t.stores.food, OUTLAW.grain); t.stores.food -= took; r.grain += took;
       if (t.owner >= 0) t.loyalty = Math.max(0, t.loyalty - OUTLAW.sour);
       if (!o.troubled.includes(t.id)) o.troubled.push(t.id);
-      if (t.owner === PLAYER) this.log(PLAYER, `Outlaws from ${name} raided ${t.name} and carried off ${Math.round(took)} grain: its folk blame you (-${OUTLAW.sour} loyalty). Send soldiers to clear the camp.`, 'bad', t, { ping: true });
+      if (t.owner === PLAYER) this.log(PLAYER, `Outlaws from ${name} raided ${t.name} and carried off ${Math.round(took)} grain: its folk blame you (-${OUTLAW.sour} loyalty). Cut them down on the road home to take it back, or clear the camp.`, 'bad', t, { ping: true });
       return true;
     }
     const p = this.players[t.team], coin = t.kind === 'serf' ? 0 : Math.min(Math.max(0, p.gold), OUTLAW.steal);
-    p.gold -= coin; o.loot += coin;
+    p.gold -= coin; r.loot += coin;
     this.damage(t, OUTLAW.hurt, -2, null);
-    if (t.team === PLAYER) this.log(PLAYER, `Outlaws from ${name} fell on your ${t.type === 'unit' ? UNITS[t.kind].label.toLowerCase() : BUILDINGS[t.kind].label.toLowerCase()}${coin ? ` and took ${Math.round(coin)} coin` : ''}. Send soldiers to clear the camp.`, 'bad', t, { ping: true });
+    if (t.team === PLAYER) this.log(PLAYER, `Outlaws from ${name} fell on your ${this.raidWord(t)}${coin ? ` and took ${Math.round(coin)} coin` : ''}. Cut them down on the road home to take it back, or clear the camp.`, 'bad', t, { ping: true });
     return true;
   }
   // the band is broken: the house that struck hardest takes the purse and the hoard, and the villages near the camp and those it troubled warm to it
   clearOutlaws(o, near) {
     const win = Object.keys(o.dealt).map(Number).filter((t) => this.players[t]?.alive).sort((a, b) => o.dealt[b] - o.dealt[a] || a - b)[0];
+    if (o.raid) { o.loot += o.raid.loot + o.raid.grain * 0.5; o.raid = null; }   // (a party on the road scatters when its fire is taken; its plunder was the band's)
     const purse = OUTLAW.purse + Math.round(o.loot), name = this.outlawName(o);
     o.men = 0; o.hp = 0; o.back = this.time + OUTLAW.back; o.t = this.time;
     if (this.canSee(PLAYER, o.x, o.y) || near.some((u) => u.team === PLAYER)) o.pm = 0;   // (the player's men saw it broken, even if none lived to stand there)
